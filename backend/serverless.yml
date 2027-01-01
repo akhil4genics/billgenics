@@ -21,6 +21,24 @@ provider:
             - s3:PutObject
             - s3:DeleteObject
           Resource: arn:aws:s3:::${ssm:/billgenics/${sls:stage}/S3_BUCKET_NAME, env:S3_BUCKET_NAME}/*
+        # Uploaded financial documents (private bucket defined under resources)
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:PutObject
+            - s3:DeleteObject
+          Resource:
+            Fn::Sub: arn:aws:s3:::${self:custom.documentsBucket}/documents/*
+        - Effect: Allow
+          Action:
+            - sqs:SendMessage
+          Resource:
+            Fn::GetAtt: [ReceiptQueue, Arn]
+        # Bedrock: only the approved extraction model, only where the residency policy allows it.
+        - Effect: Allow
+          Action:
+            - bedrock:InvokeModel
+          Resource: ${self:custom.bedrockResources.${param:receiptDataResidency, 'au-only'}}
   environment:
     MONGODB_URI: ${ssm:/billgenics/${sls:stage}/MONGODB_URI, env:MONGODB_URI}
     S3_BUCKET_NAME: ${ssm:/billgenics/${sls:stage}/S3_BUCKET_NAME, env:S3_BUCKET_NAME}
@@ -32,6 +50,34 @@ provider:
     FRONTEND_URL: ${ssm:/billgenics/${sls:stage}/FRONTEND_URL, env:FRONTEND_URL}
     BACKEND_URL: ${ssm:/billgenics/${sls:stage}/BACKEND_URL, env:BACKEND_URL}
     OPENAI_API_KEY: ${ssm:/billgenics/${sls:stage}/OPENAI_API_KEY, env:OPENAI_API_KEY}
+    # Document processing (Amazon Nova Lite on Bedrock). Override per deploy with --param="name=value".
+    DOCUMENTS_BUCKET_NAME: ${self:custom.documentsBucket}
+    RECEIPT_QUEUE_URL:
+      Ref: ReceiptQueue
+    RECEIPT_AI_ENABLED: ${param:receiptAiEnabled, 'true'}
+    BEDROCK_REGION: ap-southeast-2
+    BEDROCK_MODEL_ID: ${param:bedrockModelId, 'amazon.nova-lite-v1:0'}
+    RECEIPT_DATA_RESIDENCY: ${param:receiptDataResidency, 'au-only'}
+    BEDROCK_TEMPERATURE: '0'
+    BEDROCK_MAX_OUTPUT_TOKENS: '4096'
+    RECEIPT_MAX_FILE_SIZE_MB: '10'
+    RECEIPT_MAX_PAGES: '10'
+    RECEIPT_MONTHLY_LIMIT: ${param:receiptMonthlyLimit, '50'}
+    RECEIPT_FALLBACK_ENABLED: 'false'
+
+package:
+  patterns:
+    - '!tests/**'
+    - '!scripts/**'
+    # Lambda runs linux-x64: ship only that sharp build (installed by `npm run deps:lambda`).
+    - '!node_modules/@img/sharp-darwin-*/**'
+    - '!node_modules/@img/sharp-libvips-darwin-*/**'
+    - '!node_modules/@img/sharp-wasm32/**'
+    - '!node_modules/@img/sharp-linuxmusl-*/**'
+    - '!node_modules/@img/sharp-libvips-linuxmusl-*/**'
+    # Tool caches (e.g. the test MongoDB binary) must never ship: they alone exceed the Lambda size limit.
+    - '!node_modules/.cache/**'
+    - '!node_modules/.vite/**'
 
 plugins:
   - serverless-plugin-typescript
@@ -43,9 +89,221 @@ functions:
     events:
       - httpApi: '*'
 
+  # Consumes document uploads (S3 event -> SQS) and reprocess requests from the API.
+  receiptWorker:
+    handler: src/worker.process
+    timeout: 120
+    memorySize: 1536
+    logRetentionInDays: 30
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt: [ReceiptQueue, Arn]
+          batchSize: 1
+          # Caps parallel model calls: bounds cost and keeps bursts under the Bedrock quota.
+          maximumConcurrency: 5
+          functionResponseType: ReportBatchItemFailures
+
 custom:
   useDotenv:
     dev: true
+  documentsBucket: billgenics-documents-${sls:stage}-${aws:accountId}
+  # Least privilege per residency policy. au-only: the model in Sydney, nothing else.
+  # apac: the APAC inference profile and the regions it can route to (data may leave Australia).
+  bedrockResources:
+    au-only:
+      - arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-lite-v1:0
+    apac:
+      - arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-lite-v1:0
+      - arn:aws:bedrock:ap-southeast-2:${aws:accountId}:inference-profile/apac.amazon.nova-lite-v1:0
+      - arn:aws:bedrock:ap-northeast-1::foundation-model/amazon.nova-lite-v1:0
+      - arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.nova-lite-v1:0
+      - arn:aws:bedrock:ap-northeast-3::foundation-model/amazon.nova-lite-v1:0
+      - arn:aws:bedrock:ap-south-1::foundation-model/amazon.nova-lite-v1:0
+      - arn:aws:bedrock:ap-southeast-1::foundation-model/amazon.nova-lite-v1:0
   serverless-offline:
     httpPort: 3001
     noPrependStageInUrl: true
+
+resources:
+  Conditions:
+    HasAlarmTopic:
+      Fn::Not: [{ Fn::Equals: ["${param:alarmTopicArn, ''}", ''] }]
+    HasBudgetEmail:
+      Fn::Not: [{ Fn::Equals: ["${param:budgetAlertEmail, ''}", ''] }]
+
+  Resources:
+    # Messages land here only when the worker crashes or times out repeatedly;
+    # ordinary failures are recorded on the document and acknowledged.
+    ReceiptDeadLetterQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: billgenics-${sls:stage}-receipts-dlq
+        MessageRetentionPeriod: 1209600 # 14 days
+        SqsManagedSseEnabled: true
+
+    ReceiptQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: billgenics-${sls:stage}-receipts
+        VisibilityTimeout: 720 # 6 x the worker timeout, as AWS recommends for Lambda consumers
+        MessageRetentionPeriod: 345600 # 4 days
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt: [ReceiptDeadLetterQueue, Arn]
+          # One more than RECEIPT_MAX_PROCESSING_ATTEMPTS, so the app marks the document FAILED first.
+          maxReceiveCount: 4
+
+    ReceiptQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - Ref: ReceiptQueue
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: s3.amazonaws.com
+              Action: sqs:SendMessage
+              Resource:
+                Fn::GetAtt: [ReceiptQueue, Arn]
+              Condition:
+                ArnLike:
+                  aws:SourceArn: arn:aws:s3:::${self:custom.documentsBucket}
+                StringEquals:
+                  aws:SourceAccount:
+                    Ref: AWS::AccountId
+
+    DocumentsBucket:
+      Type: AWS::S3::Bucket
+      DependsOn: ReceiptQueuePolicy
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        BucketName: ${self:custom.documentsBucket}
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        OwnershipControls:
+          Rules:
+            - ObjectOwnership: BucketOwnerEnforced
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        CorsConfiguration:
+          CorsRules:
+            - AllowedMethods: [PUT, GET]
+              AllowedHeaders: ['*']
+              AllowedOrigins:
+                Fn::Split: [',', '${ssm:/billgenics/${sls:stage}/FRONTEND_URL, env:FRONTEND_URL}']
+              MaxAge: 3000
+        LifecycleConfiguration:
+          Rules:
+            - Id: abort-incomplete-uploads
+              Status: Enabled
+              AbortIncompleteMultipartUpload:
+                DaysAfterInitiation: 1
+            # Source documents are kept for 7 years (tax records are generally kept for 5), then removed.
+            - Id: expire-documents
+              Status: Enabled
+              Prefix: documents/
+              ExpirationInDays: ${param:documentRetentionDays, '2555'}
+        NotificationConfiguration:
+          QueueConfigurations:
+            - Event: s3:ObjectCreated:*
+              Queue:
+                Fn::GetAtt: [ReceiptQueue, Arn]
+              Filter:
+                S3Key:
+                  Rules:
+                    - Name: prefix
+                      Value: documents/
+
+    DocumentsBucketPolicy:
+      Type: AWS::S3::BucketPolicy
+      Properties:
+        Bucket:
+          Ref: DocumentsBucket
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Sid: DenyInsecureTransport
+              Effect: Deny
+              Principal: '*'
+              Action: s3:*
+              Resource:
+                - Fn::GetAtt: [DocumentsBucket, Arn]
+                - Fn::Sub: '${DocumentsBucket.Arn}/*'
+              Condition:
+                Bool:
+                  aws:SecureTransport: 'false'
+
+    ReceiptDlqAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: billgenics-${sls:stage}-receipts-dlq-not-empty
+        AlarmDescription: Document processing messages are in the dead-letter queue (worker crashed or timed out repeatedly)
+        Namespace: AWS/SQS
+        MetricName: ApproximateNumberOfMessagesVisible
+        Dimensions:
+          - Name: QueueName
+            Value:
+              Fn::GetAtt: [ReceiptDeadLetterQueue, QueueName]
+        Statistic: Maximum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 0
+        ComparisonOperator: GreaterThanThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          Fn::If: [HasAlarmTopic, ["${param:alarmTopicArn, ''}"], { Ref: AWS::NoValue }]
+
+    ReceiptWorkerErrorAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: billgenics-${sls:stage}-receipt-worker-errors
+        AlarmDescription: The document processing worker is failing
+        Namespace: AWS/Lambda
+        MetricName: Errors
+        Dimensions:
+          - Name: FunctionName
+            Value:
+              Ref: ReceiptWorkerLambdaFunction
+        Statistic: Sum
+        Period: 900
+        EvaluationPeriods: 1
+        Threshold: 3
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          Fn::If: [HasAlarmTopic, ["${param:alarmTopicArn, ''}"], { Ref: AWS::NoValue }]
+
+    # Created only with --param="budgetAlertEmail=you@example.com".
+    BedrockBudget:
+      Type: AWS::Budgets::Budget
+      Condition: HasBudgetEmail
+      Properties:
+        Budget:
+          BudgetName: billgenics-${sls:stage}-bedrock
+          BudgetType: COST
+          TimeUnit: MONTHLY
+          BudgetLimit:
+            Amount: ${param:bedrockMonthlyBudgetUsd, '5'}
+            Unit: USD
+          CostFilters:
+            Service:
+              - Amazon Bedrock
+        NotificationsWithSubscribers:
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 80
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - SubscriptionType: EMAIL
+                Address: "${param:budgetAlertEmail, ''}"

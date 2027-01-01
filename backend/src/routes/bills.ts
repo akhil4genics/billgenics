@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, validateObjectId } from '../middleware/auth';
+import { requireActiveAccount } from '../middleware/account';
 import { rateLimiter } from '../middleware/rateLimiter';
 import {
   listBills,
@@ -19,7 +20,8 @@ import {
 
 const router = Router();
 
-router.use(requireAuth);
+// Signature alone isn't enough for a 30-day token: the account must still exist and be active.
+router.use(requireAuth, requireActiveAccount);
 
 // OpenAI receipt scans are paid + expensive — cap per-IP usage tightly.
 const scanLimiter = rateLimiter(30, 60 * 60 * 1000); // 30/hr per IP

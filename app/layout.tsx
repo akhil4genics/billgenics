@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Inter, Plus_Jakarta_Sans, Geist_Mono } from 'next/font/google';
 import { ThemeProvider } from './components/ThemeProvider';
 import { Footer } from './components/Footer';
+import { AccountGuard } from './components/auth/AccountGuard';
 import { Providers } from './providers';
 import { Toaster } from 'react-hot-toast';
 import './globals.css';
@@ -90,6 +91,8 @@ export default function RootLayout({
       <body className={`${inter.variable} ${jakarta.variable} ${geistMono.variable} antialiased min-h-screen flex flex-col`}>
         <Providers>
           <ThemeProvider>
+            {/* Before the page: its effect must install before any page effect fetches. */}
+            <AccountGuard />
             <div className='flex-1 flex flex-col'>{children}</div>
             <Footer />
             <Toaster

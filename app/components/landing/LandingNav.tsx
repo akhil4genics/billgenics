@@ -1,17 +1,17 @@
 'use client';
 
-import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Menu, Moon, Sun, X, ArrowUpRight } from 'lucide-react';
 import { useTheme } from '../ThemeProvider';
+import { Logo } from './primitives';
 
 const NAV_LINKS = [
   { label: 'Features', href: '/#features' },
-  { label: 'How it Works', href: '/#how-it-works' },
+  { label: 'How it works', href: '/#how-it-works' },
   { label: 'Blog', href: '/blogs' },
-  { label: 'About', href: '/#ai' },
+  { label: 'About', href: '/#about' },
 ];
 
 export function LandingNav() {
@@ -34,8 +34,6 @@ export function LandingNav() {
     };
   }, [open]);
 
-  const logoSrc = theme === 'dark' ? '/images/billgenics.png' : '/images/billgenics_coloured.png';
-
   return (
     <>
       <motion.header
@@ -50,17 +48,10 @@ export function LandingNav() {
       >
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link href="/" className="flex items-center" aria-label="BillGenics home">
-            <Image
-              src={logoSrc}
-              alt="BillGenics"
-              width={560}
-              height={160}
-              priority
-              className="h-16 w-auto sm:h-[4.5rem]"
-            />
+            <Logo priority className="h-16 w-auto sm:h-[4.5rem]" />
           </Link>
 
-          <nav className="hidden items-center gap-1 lg:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
             {NAV_LINKS.map((link) => (
               <Link
                 key={link.label}
@@ -76,7 +67,7 @@ export function LandingNav() {
             <button
               onClick={toggleTheme}
               className="rounded-full p-2.5 text-muted transition-colors hover:bg-secondary hover:text-foreground"
-              aria-label="Toggle theme"
+              aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
             >
               {theme === 'light' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
             </button>
@@ -85,14 +76,14 @@ export function LandingNav() {
               href="/signin"
               className="hidden rounded-full px-4 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-secondary sm:block"
             >
-              Login
+              Log in
             </Link>
 
             <Link
               href="/signup"
               className="group hidden items-center gap-1.5 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-white shadow-[var(--shadow-primary)] transition-all hover:bg-primary-hover hover:shadow-[var(--shadow-primary-hover)] sm:inline-flex"
             >
-              Get Started
+              Get started
               <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </Link>
 
@@ -124,6 +115,7 @@ export function LandingNav() {
               id="mobile-drawer"
               role="dialog"
               aria-modal="true"
+              aria-label="Menu"
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
@@ -141,7 +133,7 @@ export function LandingNav() {
                 </button>
               </div>
 
-              <nav className="mt-8 flex flex-col gap-1">
+              <nav aria-label="Mobile" className="mt-8 flex flex-col gap-1">
                 {NAV_LINKS.map((link) => (
                   <Link
                     key={link.label}
@@ -160,14 +152,14 @@ export function LandingNav() {
                   onClick={() => setOpen(false)}
                   className="rounded-full border border-border px-5 py-3.5 text-center text-base font-semibold text-foreground transition-colors hover:bg-secondary"
                 >
-                  Login
+                  Log in
                 </Link>
                 <Link
                   href="/signup"
                   onClick={() => setOpen(false)}
                   className="rounded-full bg-primary px-5 py-3.5 text-center text-base font-semibold text-white shadow-[var(--shadow-primary)]"
                 >
-                  Get Started Free
+                  Get started free
                 </Link>
               </div>
             </motion.div>

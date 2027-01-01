@@ -10,10 +10,12 @@ import Notification, { ENotificationType } from '../models/Notification';
 import User from '../models/User';
 import { EBillCategory } from '../models/Bill';
 import { sendEmail, generateEventInviteEmail, generateEventInviteNewUserEmail } from '../lib/email';
+import { plainText } from '../lib/textInput';
 
 const createEventSchema = z.object({
-  name: z.string().min(1).max(200),
-  description: z.string().max(1000).optional(),
+  // Shown to every member and placed in invitation emails: no links, no markup (lib/textInput.ts).
+  name: plainText(z.string().trim().min(1).max(200)),
+  description: plainText(z.string().trim().max(1000), { multiline: true }).optional(),
 });
 
 const addExpenseSchema = z.object({
@@ -32,7 +34,7 @@ const addExpenseSchema = z.object({
 });
 
 const inviteSchema = z.object({
-  email: z.string().email(),
+  email: z.string().email().max(254),
 });
 
 const settleSchema = z.object({

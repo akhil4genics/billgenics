@@ -27,7 +27,7 @@ const CATEGORY_BADGE: Record<string, string> = {
   utilities: 'bg-cyan-500/10 text-cyan-600',
   entertainment: 'bg-pink-500/10 text-pink-600',
   clothing: 'bg-indigo-500/10 text-indigo-600',
-  other: 'bg-gray-500/10 text-gray-600',
+  other: 'bg-gray-500/10 text-muted',
 };
 
 interface Attachment {

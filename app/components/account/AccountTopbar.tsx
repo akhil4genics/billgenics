@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { signOut, useSession } from 'next-auth/react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronDown, LayoutDashboard, LogOut, Menu, Moon, Sun } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, LogOut, Menu, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { useTheme } from '../ThemeProvider';
 
 function initials(name?: string, firstName?: string) {
@@ -103,6 +103,15 @@ export function AccountTopbar({ onOpenSidebar }: { onOpenSidebar: () => void }) 
                     >
                       <LayoutDashboard className="h-4 w-4 text-muted" aria-hidden />
                       Dashboard
+                    </Link>
+                    <Link
+                      href="/account/security"
+                      role="menuitem"
+                      onClick={() => setOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-muted" aria-hidden />
+                      Security
                     </Link>
                     <button
                       role="menuitem"

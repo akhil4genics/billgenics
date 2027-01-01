@@ -95,9 +95,9 @@ Each has its own `package.json`, `tsconfig.json`, and dependencies.
 
 The Express app applies these defences in `app.ts` (in this order):
 
-1. **`trust proxy`** — API Gateway / Amplify / load balancers sit in front of
-   Lambda; trusting `X-Forwarded-*` makes `req.ip` reflect the real client so
-   rate limiting and geo-IP lookups are accurate
+1. **No `trust proxy`** — `serverless-http` already gives Express the caller's address from the
+   API Gateway request context, so `req.ip` is the real peer. Trusting `X-Forwarded-For` would let
+   any caller choose their own "IP" (and a fresh rate-limit bucket) by sending the header
 2. **Helmet** — standard security headers (HSTS, X-Content-Type-Options,
    Referrer-Policy, X-DNS-Prefetch-Control, etc.). CSP is intentionally
    disabled because this is a JSON API, not an HTML renderer
@@ -110,53 +110,92 @@ The Express app applies these defences in `app.ts` (in this order):
    go through presigned S3 URLs
 
 Per-route protections:
-- **In-memory rate limiter** (`middleware/rateLimiter.ts`) with per-IP+path
-  buckets. Tunings: `/auth/*` 10/15min (login), 5/hr (register), 20/15min
-  (verify-login-challenge); `/bills/scan` 30/hr (OpenAI is paid);
-  `/events/:id/invite` 20/hr (email abuse); `/recurring/sync` 60/hr
-- **JWT auth middleware** (`middleware/auth.ts`) verifies HS256 signatures
-  using `AUTH_SECRET` — must match `NEXTAUTH_SECRET` on the frontend
-- **ObjectId validation** rejects malformed `:id` params before they reach
-  controllers
+- **In-memory rate limiter** (`middleware/rateLimiter.ts`): `rateLimiter(max, windowMs, keyFor?)`.
+  Default bucket is client IP + path; `perUser(scope)` counts one signed-in account across paths
+  and IPs. Tunings: `/auth/login` 10/15min, `/auth/mfa/*` 20/15min, register 5/hr;
+  `/bills/scan` 30/hr (AI is paid); `/events/:id/invite` 20/hr **per account**;
+  `/recurring/sync` 60/hr; `/user/password` and the `/user/security/*` step-up routes 10/15min per
+  account. Per Lambda instance — a speed bump on top of the persisted lockouts, not an exact quota
+- **Client context** — sign-in calls arrive from the Next.js server (server actions), so they carry
+  `X-Client-Context`: a 60 s JWT (`purpose: 'client-context'`, signed with the shared secret)
+  naming the browser's IP + user agent. `clientIp(req)` in `lib/loginSecurity.ts` uses it for rate
+  limits and the activity log; unsigned or forged headers are ignored
+- **JWT auth middleware** (`middleware/auth.ts`) verifies HS256 only, using `AUTH_SECRET` — must
+  match `NEXTAUTH_SECRET` on the frontend. Access tokens are `{ id, email }`; every other token
+  signed with the secret (MFA challenge, login ticket, client context) carries a `purpose` claim
+  and is rejected here
+- **Account gate** (`middleware/account.ts` → `requireActiveAccount`) runs after `requireAuth` on
+  bills, events, recurring, receipts, expenses, notifications and usage. An access token lives 30
+  days, so the account is re-read on every request: gone → `401 ACCOUNT_NOT_FOUND`, deactivated →
+  `403 ACCOUNT_DISABLED`, unverified → `403 EMAIL_NOT_VERIFIED`. In the browser `AccountGuard`
+  (root layout; rules in `lib/accountGuard.ts`) watches API responses for those codes and signs out
+- **ObjectId validation** rejects malformed `:id` params before they reach controllers
+- **Display text carries no links** — user-written text that other people see or that reaches an
+  email (first/last name, group name + description) goes through `plainText()`
+  (`lib/textInput.ts` → pure `shared/safeText.ts`): no URLs, bare domains, IPs, email addresses,
+  HTML or control characters. Rejected with a message, never rewritten. Deliberately NOT applied
+  to bill store names/items — receipts legitimately say "kmart.com.au". New shared text fields
+  must use `plainText`
+- **Emails escape everything** — `lib/emailLayout.ts` (`wrap`, `ctaButton`, `linkFallback`,
+  `escapeHtml`); every interpolated value in a template goes through `escapeHtml()`. Request
+  details (IP, user agent) are never echoed into an email
 
-Account security (per-user, modelled on `User.loginSecurity`):
-- **Failed-attempt lockout** — 5 wrong passwords inside the rolling counter
-  locks the account for 15 minutes (HTTP 423). Counter resets on success or
-  when the lockout expires
-- **New-device email-code challenge** — geo-IP via `geoip-lite` resolves the
-  client's country. If the country (or IP, for localhost) is not in the
-  user's `knownCountries` / `knownIPs`, `check-credentials` issues a 6-digit
-  code (10-minute TTL, bcrypt-hashed at rest), emails it, and returns
-  `requiresChallenge: true`. The user submits the code via
-  `/verify-login-challenge`, which marks the device known and clears the
-  challenge. `/login` then proceeds normally
-- **Trust on first use** — a user with no login history yet is treated as
-  "known" for their first login (so right after email verification they can
-  sign in without an extra step). Subsequent new countries trigger a challenge
-- **Login activity log** — last 50 sign-in events stored on the user (IP,
-  country, user-agent, timestamp, status). Statuses include `success`,
-  `failure`, `locked`, `challenged`, `challenge_passed`, `challenge_failed`.
-  Surfaced via `GET /api/auth/sessions` for an account-security UI
-- **Email enumeration mitigation** — wrong email runs a dummy bcrypt compare
-  to keep response timings indistinguishable from wrong-password
+Account security:
+- **Two-step verification is mandatory** for every password sign-in (see Authentication Flow).
+  Emailed codes are on for every account with nothing to enrol (`emailCodesActive()` =
+  `mfa.emailEnabled || !mfa.totp`); an authenticator app (TOTP) is optional and comes with 8
+  single-use backup codes; email codes can only be turned off once an app is set up
+  (`409 MFA_LAST_METHOD`). So sign-in depends on outgoing mail working
+- **Trusted browsers** — a correct code with "Trust this browser" sets a 30-day httpOnly cookie
+  (`__Host-bg_device`); only its SHA-256 is stored (`trustedDevices`, max 10). That browser skips
+  the second step until it expires, the password is changed/reset, or an admin deactivates the
+  account. There is deliberately no "connected devices" UI
+- **Code lockout** — five wrong codes lock all code entry for 15 minutes (`429 MFA_LOCKED`);
+  emailed codes: 10-minute TTL, 30 s resend cooldown, 5 per challenge
+- **Secrets at rest** — TOTP seeds are AES-256-GCM encrypted (AAD = user id); email and backup
+  codes are stored as HMACs; keys derive from `AUTH_SECRET` via HKDF (`lib/mfaCrypto.ts`, no new
+  env vars — rotating `AUTH_SECRET` invalidates authenticator enrolments). MFA fields are
+  `select: false`; load with `MFA_SECRET_SELECT` and write with atomic updates, never `save()`
+- **Step-up** — turning a method off, regenerating backup codes and deleting the account need a
+  current code (`requireStepUp` in `security.controller.ts`), so a stolen session can't weaken or
+  erase the account
+- **Password lockout** — 5 wrong passwords lock the account for 15 minutes (`423 ACCOUNT_LOCKED`),
+  counted atomically; while locked even the right password is refused
+- **Sign-in activity log** — last 50 events on the user (IP, country via `geoip-lite`, user agent,
+  status: `success`, `failure`, `locked`, `challenged`, `challenge_passed`, `challenge_failed`),
+  surfaced by `GET /api/auth/sessions` on the security page
+- **Email enumeration mitigation** — an unknown email does a real bcrypt compare and gets the same
+  answer as a wrong password; account state (unverified / deactivated) is only revealed after a
+  correct password
+- **Admin deactivation** — `User.disabled` (admin users console) blocks sign-in and, through the
+  account gate, every data endpoint at once
 - **Verification email link** points at the frontend (`${FRONTEND_URL}/verify-email`),
   which calls the backend's JSON `POST /api/auth/verify` endpoint. The legacy
   `GET /api/auth/verify` redirect handler is retained for in-flight emails
 
-Tunables live in `lib/loginSecurity.ts` (`MAX_FAILED_ATTEMPTS`,
-`LOCKOUT_DURATION_MS`, `CHALLENGE_TTL_MS`, `ACTIVITY_LOG_CAP`,
-`KNOWN_IPS_CAP`, `KNOWN_COUNTRIES_CAP`).
+Tunables: `lib/loginSecurity.ts` (`MAX_FAILED_ATTEMPTS`, `LOCKOUT_DURATION_MS`,
+`ACTIVITY_LOG_CAP`) and `services/mfa.service.ts` (`MFA_MAX_ATTEMPTS`, `MFA_LOCK_MS`,
+`CHALLENGE_TTL_MS`, `EMAIL_CODE_TTL_MS`, `EMAIL_RESEND_COOLDOWN_MS`, `EMAIL_MAX_SENDS`,
+`TICKET_TTL_S`, `DEVICE_TTL_MS`, `MAX_TRUSTED_DEVICES`).
 
 ## Authentication Flow
 
-NextAuth (frontend) ↔ Express (backend) via JWT bridge:
+NextAuth (frontend) ↔ Express (backend) via JWT bridge. Sign-in is **ticket based** so it can
+pause for two-step verification:
 
-1. User submits credentials to NextAuth
-2. NextAuth's `authorize` calls `POST /api/auth/login` on the backend
-3. Backend validates credentials against MongoDB, returns user data
-4. NextAuth signs a custom `accessToken` (HS256 JWT) using `NEXTAUTH_SECRET`
-5. Frontend includes `Authorization: Bearer <accessToken>` on all API calls
-6. Backend middleware verifies the JWT using `AUTH_SECRET` (same value as `NEXTAUTH_SECRET`)
+1. The sign-in page calls the server action `passwordSignIn` (`app/(auth)/signin/actions.ts`),
+   which posts `{ email, password, deviceToken }` to `POST /api/auth/login`
+2. Backend validates credentials and returns either a **login ticket** (`{ ticket }` — 60 s,
+   single-use, `purpose: 'login-ticket'`; only for a trusted browser) or a **two-step challenge**
+   (`{ mfaRequired: true, challengeToken, methods, emailHint, emailCodeSent }`)
+3. On a challenge the page shows `MfaStep`; `verifyMfa` → `POST /api/auth/mfa/verify` → ticket
+   (+ a device token stored in the httpOnly trusted-device cookie when "Trust this browser" is ticked)
+4. The action calls `signIn('credentials', { ticket })`; NextAuth's `authorize` exchanges it at
+   `POST /api/auth/ticket` for the user data. Passwords never reach `authorize`
+5. NextAuth signs a custom `accessToken` (HS256 JWT) using `NEXTAUTH_SECRET`
+6. Frontend includes `Authorization: Bearer <accessToken>` on all API calls
+7. Backend middleware verifies the JWT using `AUTH_SECRET` (same value as `NEXTAUTH_SECRET`),
+   rejecting anything carrying a `purpose` claim
 
 **Important:** `AUTH_SECRET` (backend) and `NEXTAUTH_SECRET` (frontend) must be identical.
 
@@ -167,6 +206,8 @@ NextAuth (frontend) ↔ Express (backend) via JWT bridge:
 ├── app/
 │   ├── (auth)/             # Auth pages: signin, signup, forgot-password, reset-password, complete-account
 │   ├── account/            # Dashboard page (spending summary, category breakdown, recent bills)
+│   │   └── security/       # Two-step verification, password, sign-in activity, delete account
+│   ├── admin/              # Admin: blogs, users (deactivate / reactivate)
 │   ├── bills/              # Bill pages
 │   │   ├── page.tsx        # Bills list (filter by month, category)
 │   │   ├── scan/           # Receipt scanning (camera/upload → AI parse → review → save)
@@ -182,7 +223,10 @@ NextAuth (frontend) ↔ Express (backend) via JWT bridge:
 │   ├── layout.tsx          # Root layout
 │   └── page.tsx            # Landing/home page
 ├── lib/
-│   └── api.ts              # apiUrl(), authHeaders() helpers
+│   ├── api.ts              # apiUrl(), authHeaders() helpers
+│   ├── security.ts         # Client for /api/user/security, password, delete account, sessions
+│   ├── deviceCookie.ts     # httpOnly trusted-device cookie (server-side only)
+│   └── accountGuard.ts     # Pure rules for AccountGuard (account gate responses → sign out)
 ├── auth.ts                 # NextAuth config (credentials provider + JWT bridge)
 ├── types/next-auth.d.ts    # Session type augmentation (adds accessToken)
 ├── .env.local              # Frontend env vars
@@ -200,14 +244,20 @@ NextAuth (frontend) ↔ Express (backend) via JWT bridge:
 │   │   │   ├── recurring.ts      # Recurring bills routes (JWT required)
 │   │   │   └── notifications.ts  # Notification routes (JWT required)
 │   │   ├── controllers/
-│   │   │   ├── auth.controller.ts          # Auth business logic
+│   │   │   ├── auth.controller.ts          # Sign-in (login → mfa → ticket), register, verify, reset
+│   │   │   ├── security.controller.ts      # Two-step settings + requireStepUp
+│   │   │   ├── account.controller.ts       # Change password, delete account
+│   │   │   ├── admin.controller.ts         # Admin users console
 │   │   │   ├── bills.controller.ts         # Bill CRUD + scan + stats
 │   │   │   ├── events.controller.ts        # Event CRUD + expenses + balances + settle
 │   │   │   ├── recurring.controller.ts     # Recurring bills: CRUD, forecast, mark-paid, suggestions, run-reminders
 │   │   │   └── notifications.controller.ts # Notification list + mark read
 │   │   ├── middleware/
-│   │   │   ├── auth.ts     # JWT verification middleware + ObjectId validator
-│   │   │   └── rateLimiter.ts  # Rate limiting for auth endpoints
+│   │   │   ├── auth.ts     # JWT verification middleware + requireAdmin + ObjectId validator
+│   │   │   ├── account.ts  # requireActiveAccount — re-reads the user on every data request
+│   │   │   └── rateLimiter.ts  # Rate limiting (per IP+path, or perUser)
+│   │   ├── services/
+│   │   │   └── mfa.service.ts  # Two-step: challenges, tickets, code verification, trusted devices
 │   │   ├── models/
 │   │   │   ├── User.ts     # User model
 │   │   │   ├── Bill.ts     # Bill/receipt model (items, category, totals, tags, warranty, attachments)
@@ -228,18 +278,34 @@ NextAuth (frontend) ↔ Express (backend) via JWT bridge:
 ## API Routes
 
 ### Auth (public — no JWT required)
-- `POST /api/auth/login` — Validate credentials, return user data. Applies lockout + new-device gate (defence in depth — refuses if device is unknown)
-- `POST /api/auth/check-credentials` — Credential validation. Returns `{ requiresChallenge: true, challengeId, sentTo, expiresInMinutes }` if signing in from a new IP/country (a 6-digit code is emailed). Frontend then calls `/verify-login-challenge`
-- `POST /api/auth/verify-login-challenge` — `{ email, challengeId, code }`. On success marks current IP + country as known, clears the challenge. Frontend can then complete NextAuth signIn
+- `POST /api/auth/login` — `{ email, password, deviceToken? }` → `{ ticket }` (trusted browser) or `{ mfaRequired: true, challengeToken, methods, emailHint, emailCodeSent, deviceTokenRejected }`. `423 ACCOUNT_LOCKED`, `429 MFA_LOCKED`, `403 account_disabled`
+- `POST /api/auth/mfa/email-code` — `{ challengeToken }` → emails a code (`{ sent, retryAfter }`)
+- `POST /api/auth/mfa/verify` — `{ challengeToken, method: 'totp'|'email'|'backup', code, rememberDevice? }` → `{ ticket, deviceToken?, backupCodesRemaining? }`
+- `POST /api/auth/ticket` — `{ ticket }` → `{ id, email, name, firstName, username, adminUser }`. Server-to-server (NextAuth `authorize`); single-use
 - `POST /api/auth/register` — Create account + send verification email (link points to frontend `/verify-email`)
-- `GET /api/auth/verify` — Legacy email verification (redirects to frontend; kept for in-flight emails that were generated when the link still pointed at the backend)
+- `GET /api/auth/verify` — Legacy email verification (redirects to frontend; kept for in-flight emails)
 - `POST /api/auth/verify` — JSON verification used by the frontend `/verify-email` page
 - `POST /api/auth/complete-account` — Invited user account setup
 - `POST /api/auth/forgot-password` — Send password reset email
-- `POST /api/auth/reset-password` — Reset password with code
+- `POST /api/auth/reset-password` — Reset password with code; clears trusted browsers, pending challenge and the password lockout
 
 ### Auth (protected — JWT required)
-- `GET /api/auth/sessions` — Returns the user's last ~50 sign-in events (IP, country, user-agent, status, timestamp) plus their list of known countries/IPs. Backs an account-security UI
+- `GET /api/auth/sessions` — `{ data: { recentActivity } }`: the user's last ~50 sign-in events (IP, country, user-agent, status, timestamp), newest first
+
+### Account & security (protected — JWT required)
+- `GET /api/user/security` — `{ mfa: { enabled, totp, email, backupCodesRemaining, totpEnabledAt } }`
+- `POST /api/user/security/totp/setup` — Start authenticator setup → `{ secret, otpauthUrl }`
+- `POST /api/user/security/totp/confirm` — Confirm with a code; returns `{ backupCodes }` on first enable
+- `DELETE /api/user/security/totp` — Turn off the authenticator (needs a current code)
+- `POST /api/user/security/email` — `{ enabled }`; disabling needs an authenticator app and a current code
+- `POST /api/user/security/backup-codes` — Regenerate backup codes (needs a current code)
+- `POST /api/user/security/step-up/email-code` — Email a code to confirm a settings change
+- `POST /api/user/password` — `{ currentPassword, newPassword }`; ends every trusted browser
+- `DELETE /api/user` — `{ method, code }` self-service account deletion (step-up). Deletes bills, recurring schedules, documents (+ their S3 files), merchant profiles, usage, notifications and groups nobody else joined; in shared groups the member entry is anonymised ("Deleted user") and ownership passes on, so other people's ledgers stay intact. `403 ADMIN_ACCOUNT` for admins
+
+### Admin (protected — JWT + `adminUser`, re-read from the DB per request)
+- `GET /api/admin/users?q=&page=&limit=` — `{ users: [{ id, name, email, username, adminUser, activated, userVerified, disabled, createdAt, lastLoginAt }], total, page, limit }`
+- `PATCH /api/admin/users/:userId` — `{ disabled }`; refuses yourself and other admins. Deactivating clears trusted browsers
 
 ### Bills (protected — JWT required)
 - `GET /api/bills` — List user's bills (filter by month, year, category; paginated; `?q=` for full-text search)
@@ -378,6 +444,36 @@ due date** so monthly stats reflect the spend without any manual entry.
 - Push notifications to phone (the in-app notification surface is what fires today)
 - The actual EventBridge schedule wiring for `run-reminders` (the endpoint exists
   and is auth-gated; adding the schedule is a serverless.yml change)
+
+## Document Processing Engine (Nova Lite on Bedrock)
+
+Asynchronous extraction + deterministic Australian validation for receipts, invoices and bills.
+Full guide: `docs/receipt-processing.md`. The legacy synchronous OpenAI scan (`/api/bills/scan`) is unchanged.
+
+- **Flow**: `POST /api/receipts/upload-url` → browser PUTs to the private documents bucket → S3 event →
+  SQS → `src/worker.ts` → preprocess → Bedrock Converse (Nova Lite, forced tool call as a JSON sink) →
+  Zod normalisation → GST/totals validation → duplicates → `ReceiptDocument` + one linked `Bill`.
+  Under `serverless offline` there is no queue: the confirm call processes inline
+- **Code**: `backend/src/lib/receipts/*` (provider interface, prompt, schema, preprocessing, validation,
+  merchants, categories, duplicates, pipeline), `controllers/receipts.controller.ts`,
+  `controllers/expenses.controller.ts`, models `ReceiptDocument`, `ReceiptUsage`, `MerchantProfile`
+- **Routes** (JWT + active account): `/api/receipts/*` (upload-url, confirm, list, get, status, PATCH
+  corrections, confirm, reprocess, delete), `/api/expenses/*` (summary, categories, merchants, monthly,
+  gst, utilities, prices, export), `GET /api/usage/receipt-processing`
+- **Frontend**: `/bills/receipts` (upload + status), `/bills/receipts/[documentId]` (review/correct),
+  `/bills/insights` (analytics + CSV)
+- **Data residency**: default `BEDROCK_MODEL_ID=amazon.nova-lite-v1:0` with
+  `RECEIPT_DATA_RESIDENCY=au-only` (in-region Sydney). Geo-prefixed profiles (`apac.`, `us.`, `global.`)
+  are refused unless residency is `apac`, and then only `apac.`. Never add a silent fallback
+- **Invariants**: money is integer cents in `ReceiptDocument` (the model reports dollars as printed; code
+  converts); the model never does arithmetic; `null` means unknown, not zero; a document needing review
+  creates no `Bill` until the user confirms; suspected duplicates are never auto-deleted;
+  `businessExpense` is only set by the user; bump `PROMPT_VERSION` / `SCHEMA_VERSION` on any prompt or
+  schema change (they are part of the cache key); never log document contents
+- **Tests**: `cd backend && npm run test:receipts` (node:test, in-memory MongoDB, no AWS calls).
+  `npm run benchmark:receipts` is free replay; `--live` needs `RECEIPT_BENCHMARK_ENABLED=true`
+- **Deploy**: run `npm run deps:lambda` first (linux sharp build). Bundle is ~232 MB unzipped of
+  Lambda's 250 MB — `geoip-lite` is 156 MB of that
 
 ## Expense Splitting Flow
 

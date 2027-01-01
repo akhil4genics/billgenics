@@ -268,3 +268,93 @@ export interface IBalance {
   to: { userId: string; name: string };
   amount: number;
 }
+
+/* ─── Document processing (receipts / invoices / utility bills) ─────────── */
+
+export enum EDocumentStatus {
+  UPLOADED = 'UPLOADED',
+  QUEUED = 'QUEUED',
+  PREPROCESSING = 'PREPROCESSING',
+  EXTRACTING = 'EXTRACTING',
+  VALIDATING = 'VALIDATING',
+  COMPLETED = 'COMPLETED',
+  NEEDS_REVIEW = 'NEEDS_REVIEW',
+  DUPLICATE = 'DUPLICATE',
+  FAILED = 'FAILED',
+}
+
+export enum EExpenseCategory {
+  GROCERIES = 'groceries',
+  RESTAURANTS = 'restaurants_takeaway',
+  FUEL = 'fuel',
+  VEHICLE = 'vehicle',
+  PUBLIC_TRANSPORT = 'public_transport',
+  ELECTRICITY = 'electricity',
+  GAS = 'gas',
+  WATER = 'water',
+  TELECOMMUNICATIONS = 'telecommunications',
+  INTERNET = 'internet',
+  HEALTHCARE = 'healthcare',
+  PHARMACY = 'pharmacy',
+  INSURANCE = 'insurance',
+  EDUCATION = 'education',
+  ENTERTAINMENT = 'entertainment',
+  SHOPPING = 'shopping',
+  TRAVEL = 'travel',
+  HOME_MAINTENANCE = 'home_maintenance',
+  BUSINESS = 'business',
+  SUBSCRIPTIONS = 'subscriptions',
+  GOVERNMENT = 'government_charges',
+  OTHER = 'other',
+}
+
+export const EXPENSE_CATEGORY_LABELS: Record<EExpenseCategory, string> = {
+  [EExpenseCategory.GROCERIES]: 'Groceries',
+  [EExpenseCategory.RESTAURANTS]: 'Restaurants & takeaway',
+  [EExpenseCategory.FUEL]: 'Fuel',
+  [EExpenseCategory.VEHICLE]: 'Vehicle expenses',
+  [EExpenseCategory.PUBLIC_TRANSPORT]: 'Public transport',
+  [EExpenseCategory.ELECTRICITY]: 'Electricity',
+  [EExpenseCategory.GAS]: 'Gas',
+  [EExpenseCategory.WATER]: 'Water',
+  [EExpenseCategory.TELECOMMUNICATIONS]: 'Telecommunications',
+  [EExpenseCategory.INTERNET]: 'Internet',
+  [EExpenseCategory.HEALTHCARE]: 'Healthcare',
+  [EExpenseCategory.PHARMACY]: 'Pharmacy',
+  [EExpenseCategory.INSURANCE]: 'Insurance',
+  [EExpenseCategory.EDUCATION]: 'Education',
+  [EExpenseCategory.ENTERTAINMENT]: 'Entertainment',
+  [EExpenseCategory.SHOPPING]: 'Shopping',
+  [EExpenseCategory.TRAVEL]: 'Travel',
+  [EExpenseCategory.HOME_MAINTENANCE]: 'Home maintenance',
+  [EExpenseCategory.BUSINESS]: 'Business expenses',
+  [EExpenseCategory.SUBSCRIPTIONS]: 'Subscriptions',
+  [EExpenseCategory.GOVERNMENT]: 'Government charges',
+  [EExpenseCategory.OTHER]: 'Other',
+};
+
+/** Detailed expense category → the legacy 10-value Bill category used by existing screens. */
+export const EXPENSE_TO_BILL_CATEGORY: Record<EExpenseCategory, EBillCategory> = {
+  [EExpenseCategory.GROCERIES]: EBillCategory.GROCERY,
+  [EExpenseCategory.RESTAURANTS]: EBillCategory.DINING,
+  [EExpenseCategory.FUEL]: EBillCategory.TRANSPORT,
+  [EExpenseCategory.VEHICLE]: EBillCategory.TRANSPORT,
+  [EExpenseCategory.PUBLIC_TRANSPORT]: EBillCategory.TRANSPORT,
+  [EExpenseCategory.ELECTRICITY]: EBillCategory.UTILITIES,
+  [EExpenseCategory.GAS]: EBillCategory.UTILITIES,
+  [EExpenseCategory.WATER]: EBillCategory.UTILITIES,
+  [EExpenseCategory.TELECOMMUNICATIONS]: EBillCategory.TELEPHONE,
+  [EExpenseCategory.INTERNET]: EBillCategory.TELEPHONE,
+  [EExpenseCategory.HEALTHCARE]: EBillCategory.HEALTH,
+  [EExpenseCategory.PHARMACY]: EBillCategory.HEALTH,
+  [EExpenseCategory.INSURANCE]: EBillCategory.OTHER,
+  [EExpenseCategory.EDUCATION]: EBillCategory.OTHER,
+  [EExpenseCategory.ENTERTAINMENT]: EBillCategory.ENTERTAINMENT,
+  [EExpenseCategory.SHOPPING]: EBillCategory.OTHER,
+  [EExpenseCategory.TRAVEL]: EBillCategory.TRANSPORT,
+  [EExpenseCategory.HOME_MAINTENANCE]: EBillCategory.OTHER,
+  [EExpenseCategory.BUSINESS]: EBillCategory.OTHER,
+  [EExpenseCategory.SUBSCRIPTIONS]: EBillCategory.ENTERTAINMENT,
+  [EExpenseCategory.GOVERNMENT]: EBillCategory.UTILITIES,
+  [EExpenseCategory.OTHER]: EBillCategory.OTHER,
+};

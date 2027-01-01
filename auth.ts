@@ -16,16 +16,18 @@ function getNextAuthSecret(): string {
 export const { handlers, signIn, signOut, auth } = NextAuth({
   trustHost: true,
   providers: [
+    // Credentials are checked by the server actions in app/(auth)/signin/actions.ts,
+    // which also run two-step verification; they hand this provider a short-lived,
+    // single-use login *ticket* minted by the backend. Passwords never reach here,
+    // so `authorize` cannot mint a session that skipped the required second factor.
     Credentials({
       name: 'Credentials',
       credentials: {
-        email: { label: 'Email', type: 'email' },
-        password: { label: 'Password', type: 'password' },
+        ticket: { label: 'Ticket', type: 'text' },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          return null;
-        }
+        const ticket = typeof credentials?.ticket === 'string' ? credentials.ticket : null;
+        if (!ticket) return null;
 
         try {
           const backendUrl = process.env.BACKEND_URL;
@@ -34,21 +36,20 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             return null;
           }
 
-          const response = await fetch(`${backendUrl}/api/auth/login`, {
+          const response = await fetch(`${backendUrl}/api/auth/ticket`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              email: credentials.email,
-              password: credentials.password,
-            }),
+            body: JSON.stringify({ ticket }),
+            cache: 'no-store',
           });
 
           if (!response.ok) return null;
 
           const user = await response.json();
           return user; // { id, email, name, firstName, username, adminUser }
-        } catch (error) {
-          console.error('Auth error:', error);
+        } catch {
+          // Never log the error object here: it can carry the request body (the ticket).
+          console.error('Auth error: ticket exchange failed');
           return null;
         }
       },

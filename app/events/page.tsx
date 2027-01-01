@@ -105,7 +105,7 @@ export default function EventsPage() {
                         ? 'bg-green-500/10 text-green-600'
                         : event.status === 'settled'
                           ? 'bg-blue-500/10 text-blue-600'
-                          : 'bg-gray-500/10 text-gray-600'
+                          : 'bg-gray-500/10 text-muted'
                     }`}
                   >
                     {event.status}

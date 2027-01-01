@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Theme is toggled via a `.dark` class on <html> (see ThemeProvider), so the
+ * `dark:` variant must follow that class — not the OS `prefers-color-scheme`,
+ * which is Tailwind 4's default. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #ffffff;
   --foreground: #0f172a;
@@ -374,7 +379,37 @@ html {
   animation: float-y 6s ease-in-out infinite;
 }
 
+/* Receipt scanning sweep — add `.scan-frame` to a positioned receipt and put
+ * a `.scan-line` span inside it. */
+@keyframes scan-sweep {
+  0% { top: -12%; opacity: 0; }
+  12% { opacity: 1; }
+  78% { opacity: 1; }
+  90%, 100% { top: 100%; opacity: 0; }
+}
+.scan-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12%;
+  height: 12%;
+  min-height: 10px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--primary) 28%, transparent)
+  );
+  border-bottom: 2px solid var(--primary);
+  box-shadow: 0 6px 16px -2px color-mix(in srgb, var(--primary) 60%, transparent);
+  transition: none;
+  animation: scan-sweep 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .scan-line {
+    display: none;
+  }
   .animate-blob,
   .animate-float,
   .animate-marquee,

@@ -3,11 +3,12 @@ import { rateLimiter } from '../middleware/rateLimiter';
 import { requireAuth } from '../middleware/auth';
 import {
   login,
-  checkCredentials,
+  mfaEmailCode,
+  mfaVerify,
+  ticketLogin,
   register,
   verifyEmail,
   verifyEmailJson,
-  verifyLoginChallengeEndpoint,
   completeAccount,
   forgotPassword,
   resetPassword,
@@ -16,14 +17,19 @@ import {
 
 const router = Router();
 
-// Strict rate limits for sensitive auth endpoints
+// Speed bumps per client IP + path. The real limits are persisted on the account: password
+// lockout, two-step code lockout, and the per-challenge cap on emailed codes.
 const authLimiter = rateLimiter(10, 15 * 60 * 1000); // 10 requests per 15 minutes
 const registerLimiter = rateLimiter(5, 60 * 60 * 1000); // 5 requests per hour
-const challengeLimiter = rateLimiter(20, 15 * 60 * 1000); // 20 attempts / 15 min — bcrypt verify is the real bottleneck
+const mfaLimiter = rateLimiter(20, 15 * 60 * 1000); // resend + a few wrong codes fit comfortably
 
+// Sign-in: /login → /mfa/email-code + /mfa/verify → /ticket.
 router.post('/login', authLimiter, login);
-router.post('/check-credentials', authLimiter, checkCredentials);
-router.post('/verify-login-challenge', challengeLimiter, verifyLoginChallengeEndpoint);
+router.post('/mfa/email-code', mfaLimiter, mfaEmailCode);
+router.post('/mfa/verify', mfaLimiter, mfaVerify);
+// No IP limiter: only the frontend server calls this (every sign-in arrives from its address), and
+// a ticket is a signed, 60-second, single-use token — there is nothing to guess.
+router.post('/ticket', ticketLogin);
 router.post('/register', registerLimiter, register);
 router.get('/verify', verifyEmail);
 router.post('/verify', authLimiter, verifyEmailJson);

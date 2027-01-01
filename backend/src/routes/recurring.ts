@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, validateObjectId } from '../middleware/auth';
+import { requireActiveAccount } from '../middleware/account';
 import { rateLimiter } from '../middleware/rateLimiter';
 import {
   listRecurring,
@@ -16,7 +17,8 @@ import {
 
 const router = Router();
 
-router.use(requireAuth);
+// Signature alone isn't enough for a 30-day token: the account must still exist and be active.
+router.use(requireAuth, requireActiveAccount);
 
 router.get('/', listRecurring);
 router.post('/', createRecurring);

@@ -29,6 +29,40 @@ interface ParsedBill {
   receiptImageKey?: string;
 }
 
+// Allows for per-line rounding and cash rounding to the nearest 5c
+const TOTALS_TOLERANCE = 0.05;
+
+function roughlyEqual(a: number, b: number): boolean {
+  return Math.abs(a - b) <= TOTALS_TOLERANCE + 1e-9;
+}
+
+/**
+ * Arithmetic sanity check on a scanned bill. Receipts are either tax-inclusive
+ * (total = subtotal, tax shown for information — the norm for Australian GST)
+ * or tax-exclusive (total = subtotal + tax), so both shapes are accepted.
+ */
+function getTotalsWarnings(bill: ParsedBill): string[] {
+  const warnings: string[] = [];
+  const { subtotal, tax, total } = bill;
+
+  if (bill.items.length > 0) {
+    const itemsSum = bill.items.reduce((sum, item) => sum + item.total, 0);
+    if (!roughlyEqual(itemsSum, subtotal) && !roughlyEqual(itemsSum, total)) {
+      warnings.push(
+        `Items add up to $${itemsSum.toFixed(2)}, which doesn't match the subtotal ($${subtotal.toFixed(2)}) or total ($${total.toFixed(2)}). An item may be missing or misread.`
+      );
+    }
+  }
+
+  if (!roughlyEqual(subtotal + tax, total) && !roughlyEqual(subtotal, total)) {
+    warnings.push(
+      `Subtotal ($${subtotal.toFixed(2)}) and tax ($${tax.toFixed(2)}) don't add up to the total ($${total.toFixed(2)}).`
+    );
+  }
+
+  return warnings;
+}
+
 const SCAN_MAX_BYTES = 5 * 1024 * 1024;
 const SCAN_MAX_DIMENSION = 1600;
 
@@ -181,7 +215,12 @@ export default function ScanBillPage() {
   function updateItem(index: number, field: string, value: string | number) {
     if (!parsed) return;
     const items = [...parsed.items];
-    items[index] = { ...items[index], [field]: value };
+    const item = { ...items[index], [field]: value };
+    // Keep the line total in step with quantity/price edits
+    if (field === 'quantity' || field === 'unitPrice') {
+      item.total = Math.round(item.quantity * item.unitPrice * 100) / 100;
+    }
+    items[index] = item;
     setParsed({ ...parsed, items });
   }
 
@@ -198,6 +237,8 @@ export default function ScanBillPage() {
       items: [...parsed.items, { name: '', quantity: 1, unitPrice: 0, total: 0 }],
     });
   }
+
+  const totalsWarnings = parsed ? getTotalsWarnings(parsed) : [];
 
   return (
     <div className='min-h-screen bg-background'>
@@ -422,6 +463,17 @@ export default function ScanBillPage() {
                 />
               </div>
             </div>
+
+            {totalsWarnings.length > 0 && (
+              <div role='alert' className='rounded-xl border border-amber-500/30 bg-amber-500/5 p-4'>
+                <p className='text-sm font-medium text-amber-600'>The numbers don&apos;t add up — please check before saving.</p>
+                <ul className='mt-2 list-disc space-y-1 pl-5 text-sm text-amber-600'>
+                  {totalsWarnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Actions */}
             <div className='flex gap-3 pt-4'>

@@ -652,7 +652,7 @@ export default function RecurringBillsPage() {
                               ? 'bg-green-500/10 text-green-600'
                               : s.confidence === 'medium'
                               ? 'bg-yellow-500/10 text-yellow-600'
-                              : 'bg-gray-500/10 text-gray-600'
+                              : 'bg-gray-500/10 text-muted'
                           }`}
                         >
                           {s.confidence}

@@ -3,11 +3,16 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import {
+  BarChart3,
   CalendarClock,
+  FileText,
   LayoutDashboard,
   ReceiptText,
   ScanLine,
+  ShieldCheck,
+  UserCog,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -21,15 +26,25 @@ const NAV: NavItem[] = [
     href: '/bills',
     label: 'Bills',
     icon: ReceiptText,
-    match: (p) => p.startsWith('/bills') && !p.startsWith('/bills/recurring'),
+    match: (p) => p.startsWith('/bills') && !/^\/bills\/(recurring|receipts|insights)(\/|$)/.test(p),
   },
+  { href: '/bills/receipts', label: 'Documents', icon: FileText, match: (p) => p.startsWith('/bills/receipts') },
+  { href: '/bills/insights', label: 'Insights', icon: BarChart3, match: (p) => p.startsWith('/bills/insights') },
   { href: '/bills/recurring', label: 'Recurring', icon: CalendarClock, match: (p) => p.startsWith('/bills/recurring') },
   { href: '/events', label: 'Events', icon: Users, match: (p) => p.startsWith('/events') },
+  { href: '/account/security', label: 'Security', icon: ShieldCheck, match: (p) => p.startsWith('/account/security') },
+];
+
+/* Shown to administrators only. */
+const ADMIN_NAV: NavItem[] = [
+  { href: '/admin/users', label: 'Users', icon: UserCog, match: (p) => p.startsWith('/admin/users') },
 ];
 
 export function AccountSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { theme } = useTheme();
   const pathname = usePathname() || '';
+  const { data: session } = useSession();
+  const items = session?.user?.adminUser === true ? [...NAV, ...ADMIN_NAV] : NAV;
   const logoSrc = theme === 'dark' ? '/images/billgenics.png' : '/images/billgenics_coloured.png';
   const year = new Date().getFullYear();
 
@@ -44,7 +59,7 @@ export function AccountSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       {/* Nav */}
       <nav className="flex-1 space-y-1 px-3" aria-label="Primary">
-        {NAV.map((item) => {
+        {items.map((item) => {
           const Icon = item.icon;
           const active = item.match(pathname);
           return (

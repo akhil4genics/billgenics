@@ -101,6 +101,14 @@ export function Header({ showNav = true, showAuthButtons = true }: HeaderProps) 
                 Admin
               </Link>
             )}
+            {isAdmin && (
+              <Link
+                href='/admin/users'
+                className='text-sm font-semibold text-primary hover:text-primary-hover'
+              >
+                Users
+              </Link>
+            )}
           </nav>
         )}
 

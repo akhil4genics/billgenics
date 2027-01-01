@@ -1,6 +1,12 @@
+'use client';
+
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 
 export function Footer() {
+  // The landing page renders its own footer (LandingFooter).
+  if (usePathname() === '/') return null;
+
   const year = new Date().getFullYear();
   return (
     <footer className='border-t border-[var(--color-border)] bg-[var(--color-card)] mt-auto'>

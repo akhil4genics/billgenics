@@ -1,20 +1,22 @@
-import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
 import geoip from 'geoip-lite';
+import jwt from 'jsonwebtoken';
 import { Request } from 'express';
-import {
-  ELoginActivityStatus,
-  ILoginActivityEntry,
-  IUser,
-} from '../models/User';
+import { z } from 'zod';
+import User, { ELoginActivityStatus, ILoginActivityEntry, IUser } from '../models/User';
+
+/**
+ * Password lockout and the sign-in audit trail.
+ *
+ * Every write here is a dotted atomic update, never `doc.save()`: sign-in loads the user with the
+ * MFA secrets selected, and concurrent attempts must each be counted (see MFA_SECRET_SELECT in
+ * models/User.ts).
+ */
 
 // Tunables — kept local so the lockout policy is one place to edit.
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
-export const CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const ACTIVITY_LOG_CAP = 50;
-export const KNOWN_IPS_CAP = 10;
-export const KNOWN_COUNTRIES_CAP = 10;
+const USER_AGENT_MAX = 300;
 
 export interface RequestContext {
   ip: string;
@@ -22,12 +24,55 @@ export interface RequestContext {
   userAgent?: string;
 }
 
+// ── Who is really signing in ────────────────────────────────────────────────
+
+const CLIENT_CONTEXT_HEADER = 'x-client-context';
+
+const clientContextSchema = z.object({
+  purpose: z.literal('client-context'),
+  ip: z.string().max(64).optional(),
+  ua: z.string().max(1024).optional(),
+});
+
+/**
+ * Sign-in runs through the frontend's server actions, so on those calls the TCP peer is the
+ * Next.js server, not the person signing in. The actions therefore attach a 60 s JWT
+ * (`purpose: 'client-context'`, signed with the shared secret) naming the browser's IP and user
+ * agent. Only the frontend server can mint one, so a direct caller cannot claim to be someone
+ * else; without a valid one the request's own address is used.
+ */
+function signedClientContext(req: Request): { ip?: string; userAgent?: string } | null {
+  const header = headerValue(req, CLIENT_CONTEXT_HEADER);
+  const secret = process.env.AUTH_SECRET;
+  if (!header || !secret) return null;
+  try {
+    const parsed = clientContextSchema.safeParse(jwt.verify(header, secret, { algorithms: ['HS256'] }));
+    return parsed.success ? { ip: parsed.data.ip, userAgent: parsed.data.ua } : null;
+  } catch {
+    return null;
+  }
+}
+
+function headerValue(req: Request, name: string): string | undefined {
+  const raw = req.headers?.[name];
+  return typeof raw === 'string' ? raw : undefined;
+}
+
+function normaliseIp(ip: string | undefined): string {
+  return (ip || '').trim().replace(/^::ffff:/, '');
+}
+
+/** The address rate limits and the activity log attribute a request to. */
+export function clientIp(req: Request): string {
+  return normaliseIp(signedClientContext(req)?.ip) || normaliseIp(req.ip || req.socket?.remoteAddress) || 'unknown';
+}
+
 export function extractRequestContext(req: Request): RequestContext {
-  // app.set('trust proxy', true) makes req.ip honour X-Forwarded-For correctly.
-  const ip = (req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-  const userAgent = req.get('user-agent') || undefined;
+  const signed = signedClientContext(req);
+  const ip = clientIp(req);
+  const userAgent = (signed?.userAgent ?? headerValue(req, 'user-agent') ?? '').slice(0, USER_AGENT_MAX) || undefined;
   let country: string | undefined;
-  if (ip && !isLocalIp(ip)) {
+  if (ip !== 'unknown' && !isLocalIp(ip)) {
     const geo = geoip.lookup(ip);
     if (geo?.country) country = geo.country;
   }
@@ -40,146 +85,87 @@ function isLocalIp(ip: string): boolean {
     ip === '::1' ||
     ip.startsWith('10.') ||
     ip.startsWith('192.168.') ||
-    ip.startsWith('172.16.') ||
-    ip.startsWith('172.17.') ||
-    ip.startsWith('172.18.') ||
-    ip.startsWith('172.19.') ||
-    ip.startsWith('172.20.') ||
-    ip.startsWith('172.21.') ||
-    ip.startsWith('172.22.') ||
-    ip.startsWith('172.23.') ||
-    ip.startsWith('172.24.') ||
-    ip.startsWith('172.25.') ||
-    ip.startsWith('172.26.') ||
-    ip.startsWith('172.27.') ||
-    ip.startsWith('172.28.') ||
-    ip.startsWith('172.29.') ||
-    ip.startsWith('172.30.') ||
-    ip.startsWith('172.31.')
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
   );
 }
 
+// ── Password lockout ────────────────────────────────────────────────────────
+
+/** Seconds until the password lockout lifts; 0 when not locked. */
+export function lockRetryAfter(user: IUser, now: Date = new Date()): number {
+  const until = user.loginSecurity?.lockedUntil;
+  if (!until) return 0;
+  return Math.max(0, Math.ceil((new Date(until).getTime() - now.getTime()) / 1000));
+}
+
 export function isLocked(user: IUser): boolean {
-  const lockedUntil = user.loginSecurity?.lockedUntil;
-  return Boolean(lockedUntil && new Date(lockedUntil) > new Date());
+  return lockRetryAfter(user) > 0;
 }
 
-/** Record a failed password attempt. Locks account after MAX_FAILED_ATTEMPTS. */
-export function registerFailedAttempt(user: IUser): { locked: boolean } {
-  user.loginSecurity.failedLoginAttempts = (user.loginSecurity.failedLoginAttempts || 0) + 1;
-  if (user.loginSecurity.failedLoginAttempts >= MAX_FAILED_ATTEMPTS) {
-    user.loginSecurity.lockedUntil = new Date(Date.now() + LOCKOUT_DURATION_MS);
-    user.loginSecurity.failedLoginAttempts = 0;
-    return { locked: true };
-  }
-  return { locked: false };
-}
-
-/** Reset the failed-attempt counter after a successful password validation. */
-export function clearFailedAttempts(user: IUser): void {
-  user.loginSecurity.failedLoginAttempts = 0;
-  user.loginSecurity.lockedUntil = null;
-}
-
-/**
- * Has this user signed in successfully from this country/IP before?
- * "Trust on first use" — first ever sign-in counts as known so newly-verified
- * users aren't immediately challenged on their next login.
- */
-export function isKnownDevice(user: IUser, ctx: RequestContext): boolean {
-  const sec = user.loginSecurity;
-  const noHistoryYet =
-    (sec.knownCountries?.length || 0) === 0 && (sec.knownIPs?.length || 0) === 0;
-  if (noHistoryYet) return true;
-  if (ctx.country && sec.knownCountries?.includes(ctx.country)) return true;
-  if (ctx.ip && sec.knownIPs?.includes(ctx.ip)) return true;
-  return false;
-}
-
-/** Promote the current device to "known" so future logins skip the challenge. */
-export function markDeviceKnown(user: IUser, ctx: RequestContext): void {
-  const sec = user.loginSecurity;
-  if (ctx.country) {
-    if (!sec.knownCountries.includes(ctx.country)) sec.knownCountries.push(ctx.country);
-    if (sec.knownCountries.length > KNOWN_COUNTRIES_CAP) {
-      sec.knownCountries.splice(0, sec.knownCountries.length - KNOWN_COUNTRIES_CAP);
-    }
-  }
-  if (ctx.ip) {
-    if (!sec.knownIPs.includes(ctx.ip)) sec.knownIPs.push(ctx.ip);
-    if (sec.knownIPs.length > KNOWN_IPS_CAP) {
-      sec.knownIPs.splice(0, sec.knownIPs.length - KNOWN_IPS_CAP);
-    }
-  }
-}
-
-/** Append an activity entry, FIFO-capped at ACTIVITY_LOG_CAP. */
-export function recordActivity(
-  user: IUser,
-  status: ELoginActivityStatus,
-  ctx: RequestContext
-): void {
-  const entry: ILoginActivityEntry = {
-    ipAddress: ctx.ip || undefined,
+function activityEntry(status: ELoginActivityStatus, ctx: RequestContext): ILoginActivityEntry {
+  return {
+    ipAddress: ctx.ip && ctx.ip !== 'unknown' ? ctx.ip : undefined,
     country: ctx.country,
     userAgent: ctx.userAgent,
     status,
     timestamp: new Date(),
   };
-  user.loginSecurity.recentActivity.push(entry);
-  if (user.loginSecurity.recentActivity.length > ACTIVITY_LOG_CAP) {
-    user.loginSecurity.recentActivity.splice(
-      0,
-      user.loginSecurity.recentActivity.length - ACTIVITY_LOG_CAP
-    );
+}
+
+function pushActivity(status: ELoginActivityStatus, ctx: RequestContext) {
+  return { 'loginSecurity.recentActivity': { $each: [activityEntry(status, ctx)], $slice: -ACTIVITY_LOG_CAP } };
+}
+
+/** Append one entry to the audit trail (FIFO, capped). Best-effort: never fails a sign-in. */
+export async function recordActivity(userId: string, status: ELoginActivityStatus, ctx: RequestContext): Promise<void> {
+  try {
+    await User.updateOne({ _id: userId }, { $push: pushActivity(status, ctx) });
+  } catch (error) {
+    console.error('Failed to record login activity:', error);
   }
 }
 
-/** Generate a 6-digit numeric code; store its bcrypt hash on the user. */
-export async function issueLoginChallenge(
-  user: IUser,
+/**
+ * Count a wrong password. The increment is atomic, so parallel guesses are each charged; the one
+ * that reaches MAX_FAILED_ATTEMPTS locks the account and resets the counter.
+ */
+export async function registerFailedAttempt(userId: string, ctx: RequestContext): Promise<{ locked: boolean }> {
+  const updated = await User.findOneAndUpdate(
+    { _id: userId },
+    { $inc: { 'loginSecurity.failedLoginAttempts': 1 } },
+    { new: true }
+  ).select('loginSecurity.failedLoginAttempts');
+  const attempts = updated?.loginSecurity?.failedLoginAttempts ?? 0;
+  const locked = attempts >= MAX_FAILED_ATTEMPTS;
+
+  await User.updateOne(
+    { _id: userId },
+    {
+      ...(locked
+        ? {
+            $set: {
+              'loginSecurity.lockedUntil': new Date(Date.now() + LOCKOUT_DURATION_MS),
+              'loginSecurity.failedLoginAttempts': 0,
+            },
+          }
+        : {}),
+      $push: pushActivity(locked ? ELoginActivityStatus.LOCKED : ELoginActivityStatus.FAILURE, ctx),
+    }
+  );
+  return { locked };
+}
+
+/** A correct password clears the counter and any expired lock, and logs `status`. */
+export async function registerPasswordSuccess(
+  userId: string,
+  status: ELoginActivityStatus,
   ctx: RequestContext
-): Promise<{ challengeId: string; code: string }> {
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-  const codeHash = await bcrypt.hash(code, 10);
-  const challengeId = crypto.randomBytes(16).toString('hex');
-  user.loginSecurity.pendingLoginChallenge = {
-    id: challengeId,
-    codeHash,
-    expiresAt: new Date(Date.now() + CHALLENGE_TTL_MS),
-    ipAddress: ctx.ip,
-    country: ctx.country,
-    userAgent: ctx.userAgent,
-  };
-  return { challengeId, code };
-}
-
-export type ChallengeOutcome =
-  | { ok: true }
-  | { ok: false; reason: 'invalid' | 'expired' | 'mismatch' };
-
-/** Verify a submitted challenge code against the stored hash. */
-export async function verifyLoginChallenge(
-  user: IUser,
-  challengeId: string,
-  code: string
-): Promise<ChallengeOutcome> {
-  const challenge = user.loginSecurity.pendingLoginChallenge;
-  if (!challenge || !challenge.id) return { ok: false, reason: 'invalid' };
-  if (challenge.id !== challengeId) return { ok: false, reason: 'mismatch' };
-  if (new Date(challenge.expiresAt) < new Date()) return { ok: false, reason: 'expired' };
-  const matches = await bcrypt.compare(code, challenge.codeHash);
-  if (!matches) return { ok: false, reason: 'mismatch' };
-  return { ok: true };
-}
-
-export function clearLoginChallenge(user: IUser): void {
-  user.loginSecurity.pendingLoginChallenge = null;
-}
-
-export function maskEmail(email: string): string {
-  const [local, domain] = email.split('@');
-  if (!domain) return email;
-  if (local.length <= 2) return `${local[0]}***@${domain}`;
-  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+): Promise<void> {
+  await User.updateOne(
+    { _id: userId },
+    {
+      $set: { 'loginSecurity.failedLoginAttempts': 0, 'loginSecurity.lockedUntil': null },
+      $push: pushActivity(status, ctx),
+    }
+  );
 }

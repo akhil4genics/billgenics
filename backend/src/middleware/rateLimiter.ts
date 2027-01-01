@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { clientIp } from '../lib/loginSecurity';
 
 interface RateLimitEntry {
   count: number;
@@ -15,12 +16,19 @@ setInterval(() => {
       store.delete(key);
     }
   }
-}, 60_000);
+}, 60_000).unref(); // housekeeping must not keep the process (or a test run) alive
 
-export function rateLimiter(maxRequests: number, windowMs: number) {
+/**
+ * Fixed-window limiter. By default a bucket is one client IP on one path; pass `keyFor` to count
+ * something else (e.g. one signed-in user across every event — see `perUser`).
+ *
+ * The IP is `clientIp(req)`: the browser's address when the call was relayed by the frontend
+ * server (sign-in server actions), otherwise the caller's own. In-memory per Lambda instance — a
+ * speed bump on top of the persisted lockouts, not an exact quota.
+ */
+export function rateLimiter(maxRequests: number, windowMs: number, keyFor?: (req: Request) => string) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
-    const key = `${ip}:${req.path}`;
+    const key = keyFor ? keyFor(req) : `${clientIp(req)}:${req.baseUrl ?? ''}${req.path}`;
     const now = Date.now();
 
     const entry = store.get(key);
@@ -41,5 +49,16 @@ export function rateLimiter(maxRequests: number, windowMs: number) {
     }
 
     next();
+  };
+}
+
+/**
+ * Bucket key for a per-account limit: the signed-in user (after `requireAuth`) under `scope`,
+ * whatever the path or IP. Without a user it falls back to the IP.
+ */
+export function perUser(scope: string) {
+  return (req: Request): string => {
+    const userId = (req as Request & { user?: { id?: string } }).user?.id;
+    return `${scope}:${userId ?? clientIp(req)}`;
   };
 }

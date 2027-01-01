@@ -423,7 +423,7 @@ export default function EventDetailPage() {
             <div className='flex items-center gap-2'>
               <h1 className='text-2xl font-bold text-foreground'>{event.name}</h1>
               {isClosed && (
-                <span className='rounded-full bg-gray-500/10 px-2.5 py-0.5 text-xs font-medium text-gray-600'>
+                <span className='rounded-full bg-gray-500/10 px-2.5 py-0.5 text-xs font-medium text-muted'>
                   Closed
                 </span>
               )}

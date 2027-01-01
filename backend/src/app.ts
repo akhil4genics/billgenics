@@ -6,9 +6,10 @@ import { registerRoutes } from './routes';
 
 const app = express();
 
-// API Gateway / load balancer terminate TLS in front of us; trust the
-// X-Forwarded-* headers so req.ip and req.protocol reflect the real client.
-app.set('trust proxy', true);
+// No `trust proxy`: serverless-http hands Express the caller's address straight from the API
+// Gateway request context (`requestContext.http.sourceIp`), so `req.ip` is already the real peer.
+// Trusting X-Forwarded-For on top of that would let any caller pick their own "IP" by sending the
+// header, and with it a fresh rate-limit bucket on every request.
 
 // Security headers (CSP intentionally off — this is a JSON API, not an
 // HTML-rendering service, so the default helmet headers are the right
@@ -39,6 +40,8 @@ app.use(
       callback(new Error(`Origin ${origin} not allowed by CORS`));
     },
     credentials: true,
+    // Lets the browser read the filename of CSV exports.
+    exposedHeaders: ['Content-Disposition'],
   })
 );
 

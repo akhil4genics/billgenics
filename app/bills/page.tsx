@@ -18,7 +18,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   utilities: 'bg-cyan-500/10 text-cyan-600',
   entertainment: 'bg-pink-500/10 text-pink-600',
   clothing: 'bg-indigo-500/10 text-indigo-600',
-  other: 'bg-gray-500/10 text-gray-600',
+  other: 'bg-gray-500/10 text-muted',
 };
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -115,6 +115,9 @@ export default function BillsPage() {
             </Link>
             <Link href='/bills/new' className='btn-ghost'>
               Add Manually
+            </Link>
+            <Link href='/bills/receipts' className='btn-ghost'>
+              Documents
             </Link>
           </div>
         </div>

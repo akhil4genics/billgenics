@@ -29,6 +29,10 @@ export interface IBillItem {
   quantity: number;
   unitPrice: number;
   total: number;
+  productCode?: string;
+  unit?: string;
+  gstTreatment?: string;
+  expenseCategory?: string;
 }
 
 export interface IBillAttachment {
@@ -62,6 +66,12 @@ export interface IBillModel extends Document {
   attachments: IBillAttachment[];
   entryMethod: EEntryMethod;
   recurringBillId?: Schema.Types.ObjectId;
+  /** Source document when the bill was produced by the document-processing pipeline. */
+  receiptDocumentId?: Schema.Types.ObjectId;
+  /** Detailed expense category (EExpenseCategory); `category` keeps the legacy 10-value grouping. */
+  expenseCategory?: string;
+  /** Only ever set by the user — never inferred. */
+  businessExpense?: boolean;
   status: EBillStatus;
   createdAt: Date;
   updatedAt: Date;
@@ -73,6 +83,10 @@ const BillItemSchema = new Schema<IBillItem>(
     quantity: { type: Number, required: true, default: 1 },
     unitPrice: { type: Number, required: true },
     total: { type: Number, required: true },
+    productCode: { type: String },
+    unit: { type: String },
+    gstTreatment: { type: String },
+    expenseCategory: { type: String },
   },
   { _id: false }
 );
@@ -115,6 +129,9 @@ const BillSchema = new Schema<IBillModel>(
     attachments: { type: [BillAttachmentSchema], default: [] },
     entryMethod: { type: String, enum: Object.values(EEntryMethod), required: true },
     recurringBillId: { type: Schema.Types.ObjectId, ref: 'RecurringBill' },
+    receiptDocumentId: { type: Schema.Types.ObjectId, ref: 'ReceiptDocument' },
+    expenseCategory: { type: String },
+    businessExpense: { type: Boolean },
     status: { type: String, enum: Object.values(EBillStatus), default: EBillStatus.ACTIVE, required: true },
   },
   { timestamps: true }
@@ -125,6 +142,11 @@ BillSchema.index({ userId: 1, category: 1 });
 BillSchema.index({ userId: 1, tags: 1 });
 BillSchema.index({ userId: 1, 'warranty.expiryDate': 1 });
 BillSchema.index({ userId: 1, recurringBillId: 1 });
+// One bill per processed document: makes bill creation idempotent under SQS/Lambda retries.
+BillSchema.index(
+  { receiptDocumentId: 1 },
+  { unique: true, partialFilterExpression: { receiptDocumentId: { $exists: true } } }
+);
 BillSchema.index(
   { storeName: 'text', 'items.name': 'text', tags: 'text', notes: 'text', 'warranty.details': 'text' },
   { weights: { storeName: 10, tags: 8, 'items.name': 5, notes: 2, 'warranty.details': 2 } }

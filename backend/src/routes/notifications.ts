@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, validateObjectId } from '../middleware/auth';
+import { requireActiveAccount } from '../middleware/account';
 import {
   listNotifications,
   markAsRead,
@@ -8,7 +9,8 @@ import {
 
 const router = Router();
 
-router.use(requireAuth);
+// Signature alone isn't enough for a 30-day token: the account must still exist and be active.
+router.use(requireAuth, requireActiveAccount);
 
 router.get('/', listNotifications);
 router.patch('/:notificationId/read', validateObjectId('notificationId'), markAsRead);
