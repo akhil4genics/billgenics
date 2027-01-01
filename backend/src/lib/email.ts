@@ -1,4 +1,3 @@
-import nodemailer from 'nodemailer';
 import {
   BRAND_BORDER,
   BRAND_FOREGROUND,
@@ -11,34 +10,12 @@ import {
   wrap,
 } from './emailLayout';
 
-// Three transports, first match wins:
-//   ZEPTOMAIL_TOKEN set → Zoho ZeptoMail's HTTPS API (a Mail Agent's send-mail token)
-//   SMTP_HOST set       → that SMTP server
-//   neither             → Gmail SMTP with an app password, as before
-// ZeptoMail needs EMAIL_FROM: an address on a domain verified in the Mail Agent.
+// All mail goes through Zoho ZeptoMail's HTTPS API. ZEPTOMAIL_TOKEN is a Mail Agent's send-mail
+// token; EMAIL_FROM must be an address on a domain verified in that Mail Agent.
 const zeptoToken = process.env.ZEPTOMAIL_TOKEN?.trim();
 const zeptoApiHost = process.env.ZEPTOMAIL_API_HOST?.trim() || 'api.zeptomail.com.au';
 
-const smtpAuth = {
-  user: process.env.SMTP_USER,
-  pass: process.env.SMTP_PASSWORD,
-};
-const smtpHost = process.env.SMTP_HOST?.trim();
-const smtpPort = Number(process.env.SMTP_PORT) || 587;
-
-const transporter = smtpHost
-  ? nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      // 465 is TLS from the first byte; 587 starts plain and must upgrade.
-      secure: smtpPort === 465,
-      requireTLS: smtpPort !== 465,
-      auth: smtpAuth,
-    })
-  : nodemailer.createTransport({ service: 'gmail', auth: smtpAuth });
-
-const getFromAddress = () =>
-  process.env.EMAIL_FROM?.trim() || `"${process.env.SMTP_FROM_NAME || 'BillGenics'}" <${process.env.SMTP_USER}>`;
+const getFromAddress = () => process.env.EMAIL_FROM?.trim() || 'BillGenics <noreply@billgenics.com>';
 
 /** `"Name" <a@b.c>`, `Name <a@b.c>` or a bare address → the two parts ZeptoMail's API wants. */
 export function parseFromAddress(from: string): { address: string; name?: string } {
@@ -54,6 +31,7 @@ interface EmailOptions {
 }
 
 async function sendViaZeptoMail({ to, subject, html }: EmailOptions): Promise<string> {
+  if (!zeptoToken) throw new Error('ZEPTOMAIL_TOKEN is not set');
   const response = await fetch(`https://${zeptoApiHost}/v1.1/email`, {
     method: 'POST',
     headers: {
@@ -83,10 +61,7 @@ async function sendViaZeptoMail({ to, subject, html }: EmailOptions): Promise<st
 
 export async function sendEmail(options: EmailOptions) {
   try {
-    const messageId = zeptoToken
-      ? await sendViaZeptoMail(options)
-      : (await transporter.sendMail({ from: getFromAddress(), ...options })).messageId;
-
+    const messageId = await sendViaZeptoMail(options);
     console.log('Email sent: %s', messageId);
     return { success: true, messageId };
   } catch (error) {

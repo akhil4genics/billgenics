@@ -351,7 +351,7 @@ npx serverless deploy --stage staging     # or: npm run deploy:staging
 ```
 
 A new stage needs its own SSM parameters under `/billgenics/<stage>/` (`MONGODB_URI`, `AUTH_SECRET`,
-`S3_BUCKET_NAME`, `REGION`, `SMTP_*`, `FRONTEND_URL`, `BACKEND_URL`, `OPENAI_API_KEY`). Only `prod`
+`S3_BUCKET_NAME`, `REGION`, `ZEPTOMAIL_TOKEN`, `FRONTEND_URL`, `BACKEND_URL`, `OPENAI_API_KEY`). Only `prod`
 parameters exist today.
 
 Optional parameters: `--param alarmTopicArn=<sns arn>` (alarm notifications),

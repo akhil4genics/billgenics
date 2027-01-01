@@ -43,15 +43,9 @@ provider:
     MONGODB_URI: ${ssm:/billgenics/${sls:stage}/MONGODB_URI, env:MONGODB_URI}
     S3_BUCKET_NAME: ${ssm:/billgenics/${sls:stage}/S3_BUCKET_NAME, env:S3_BUCKET_NAME}
     REGION: ${ssm:/billgenics/${sls:stage}/REGION, env:REGION}
-    SMTP_USER: ${ssm:/billgenics/${sls:stage}/SMTP_USER, env:SMTP_USER}
-    SMTP_PASSWORD: ${ssm:/billgenics/${sls:stage}/SMTP_PASSWORD, env:SMTP_PASSWORD}
-    SMTP_FROM_NAME: ${ssm:/billgenics/${sls:stage}/SMTP_FROM_NAME, env:SMTP_FROM_NAME}
-    # Optional. ZEPTOMAIL_TOKEN (+ EMAIL_FROM) sends through Zoho ZeptoMail's API; SMTP_HOST picks
-    # another SMTP server; with neither set mail keeps going through Gmail SMTP.
-    ZEPTOMAIL_TOKEN: ${ssm:/billgenics/${sls:stage}/ZEPTOMAIL_TOKEN, env:ZEPTOMAIL_TOKEN, ''}
-    SMTP_HOST: ${ssm:/billgenics/${sls:stage}/SMTP_HOST, env:SMTP_HOST, ''}
-    SMTP_PORT: ${ssm:/billgenics/${sls:stage}/SMTP_PORT, env:SMTP_PORT, '587'}
-    EMAIL_FROM: ${ssm:/billgenics/${sls:stage}/EMAIL_FROM, env:EMAIL_FROM, ''}
+    # Mail: Zoho ZeptoMail HTTPS API. The token is a Mail Agent's send-mail token.
+    ZEPTOMAIL_TOKEN: ${ssm:/billgenics/${sls:stage}/ZEPTOMAIL_TOKEN, env:ZEPTOMAIL_TOKEN}
+    EMAIL_FROM: ${ssm:/billgenics/${sls:stage}/EMAIL_FROM, env:EMAIL_FROM, 'BillGenics <noreply@billgenics.com>'}
     AUTH_SECRET: ${ssm:/billgenics/${sls:stage}/AUTH_SECRET, env:AUTH_SECRET}
     FRONTEND_URL: ${ssm:/billgenics/${sls:stage}/FRONTEND_URL, env:FRONTEND_URL}
     BACKEND_URL: ${ssm:/billgenics/${sls:stage}/BACKEND_URL, env:BACKEND_URL}

@@ -86,7 +86,7 @@ Each has its own `package.json`, `tsconfig.json`, and dependencies.
 - MongoDB via Mongoose
 - AWS S3 (presigned URLs for receipt image storage)
 - OpenAI GPT-4.1 mini vision for receipt scanning/parsing
-- Nodemailer (Gmail SMTP) for transactional emails
+- Zoho ZeptoMail (HTTPS API) for transactional emails
 - Zod for input validation
 - bcryptjs for password hashing (12 rounds)
 - jsonwebtoken for JWT verification
@@ -268,7 +268,7 @@ pause for two-step verification:
 │   │   ├── lib/
 │   │   │   ├── db.ts       # MongoDB connection
 │   │   │   ├── s3.ts       # S3 client + presigned URL generation (upload + download)
-│   │   │   ├── email.ts    # Nodemailer transporter + email templates
+│   │   │   ├── email.ts    # ZeptoMail sender + email templates
 │   │   │   └── openai.ts   # OpenAI GPT-4.1 mini receipt parsing
 │   │   └── shared/
 │   │       └── types.ts    # Shared TypeScript types
@@ -504,16 +504,14 @@ grocery, electronics, telephone, dining, transport, health, utilities, entertain
 - `AUTH_SECRET` — JWT verification secret (must match frontend `NEXTAUTH_SECRET`)
 - `MONGODB_URI` — MongoDB connection string
 - `S3_BUCKET_NAME`, `ACCESS_KEY_AWS`, `SECRET_KEY_AWS`, `REGION` — AWS S3
-- `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_NAME` — Email (Gmail SMTP)
 - `FRONTEND_URL` — For email links and CORS origin
 - `BACKEND_URL` — For verification email links
 - `OPENAI_API_KEY` — OpenAI API key for receipt scanning
-- `ZEPTOMAIL_TOKEN`, `EMAIL_FROM` — optional. With the token set, mail goes through Zoho ZeptoMail's
-  HTTPS API (`api.zeptomail.com.au`, override with `ZEPTOMAIL_API_HOST`); `EMAIL_FROM` must be an
-  address on a domain verified in that Mail Agent (`BillGenics <noreply@billgenics.com>`). The same
-  token is rejected by ZeptoMail's SMTP endpoint, hence the API
-- `SMTP_HOST`, `SMTP_PORT` — optional: any other SMTP server. With neither this nor the token set,
-  mail goes through Gmail SMTP as before
+- `ZEPTOMAIL_TOKEN` — Zoho ZeptoMail Mail Agent send-mail token. All mail goes through ZeptoMail's
+  HTTPS API (`api.zeptomail.com.au`, override with `ZEPTOMAIL_API_HOST`); ZeptoMail's SMTP endpoint is
+  not used
+- `EMAIL_FROM` — sender, on a domain verified in that Mail Agent. Defaults to
+  `BillGenics <noreply@billgenics.com>`
 
 ## Development
 

@@ -9,18 +9,16 @@ This guide explains how to set up and use the authentication system in BillGenic
    npm install
    ```
 
-2. **Configure Email** - Update your `.env.local` file:
+2. **Configure Email** - Update `backend/.env`:
    ```env
-   SMTP_USER=your-email@gmail.com
-   SMTP_PASSWORD=your-google-app-password
-   SMTP_FROM_NAME=BillGenics
+   ZEPTOMAIL_TOKEN=your-zeptomail-send-mail-token
+   EMAIL_FROM=BillGenics <noreply@billgenics.com>
    ```
 
-   ### How to get Google App Password:
-   - Go to your Google Account settings
-   - Navigate to Security → 2-Step Verification → App passwords
-   - Generate a new app password for "Mail"
-   - Copy the 16-character password and paste it as `SMTP_PASSWORD`
+   ### How to get the ZeptoMail token:
+   - In Zoho ZeptoMail, open the Mail Agent and verify the sender domain (Domains)
+   - Go to SMTP/API → API and copy the Send Mail token (without the `Zoho-enczapikey` prefix)
+   - Paste it as `ZEPTOMAIL_TOKEN`
 
 3. **Run the development server**:
    ```bash
@@ -178,8 +176,8 @@ If you see a Mongoose-related error, the fix is already in place:
 - Dev script uses `--turbopack=false` to ensure webpack is used
 
 ### Email Not Sending
-1. Check that `SMTP_USER` and `SMTP_PASSWORD` are correct
-2. Ensure you're using a Google App Password, not your regular password
+1. Check that `ZEPTOMAIL_TOKEN` is set and current
+2. Check the ZeptoMail account has credits and that the `EMAIL_FROM` domain is verified
 3. Check spam folder for the verification email
 4. Look at server logs for detailed error messages
 
