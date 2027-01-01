@@ -149,7 +149,7 @@ export default function ScanBillPage() {
       });
       if (!putRes.ok) throw new Error('Failed to upload image');
 
-      // 3. Ask backend to validate + extract via OpenAI (single round-trip)
+      // 3. Ask backend to validate + extract (single round-trip)
       const scanRes = await fetch(`${apiUrl()}/api/bills/scan`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },

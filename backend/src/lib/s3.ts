@@ -45,6 +45,11 @@ export async function getPresignedUploadUrl(key: string, contentType: string): P
   return url;
 }
 
+export async function getS3ObjectBuffer(key: string): Promise<Buffer> {
+  const response = await s3Client.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET_NAME!, Key: key }));
+  return Buffer.from(await response.Body!.transformToByteArray());
+}
+
 export async function deleteS3Object(key: string): Promise<void> {
   await s3Client.send(
     new DeleteObjectCommand({

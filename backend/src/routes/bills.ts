@@ -23,7 +23,7 @@ const router = Router();
 // Signature alone isn't enough for a 30-day token: the account must still exist and be active.
 router.use(requireAuth, requireActiveAccount);
 
-// OpenAI receipt scans are paid + expensive — cap per-IP usage tightly.
+// Receipt scans call a paid model — cap per-IP usage tightly.
 const scanLimiter = rateLimiter(30, 60 * 60 * 1000); // 30/hr per IP
 
 router.get('/', listBills);

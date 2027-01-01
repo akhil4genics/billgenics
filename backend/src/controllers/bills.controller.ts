@@ -3,8 +3,10 @@ import { z } from 'zod';
 import mongoose from 'mongoose';
 import { AuthRequest } from '../middleware/auth';
 import Bill, { EBillCategory, EBillStatus, EEntryMethod } from '../models/Bill';
-import { getPresignedUploadUrl, getPresignedUrl, deleteS3Object, copyS3Object } from '../lib/s3';
-import { parseReceiptImage, NotAReceiptError } from '../lib/openai';
+import { getPresignedUploadUrl, getPresignedUrl, deleteS3Object, copyS3Object, getS3ObjectBuffer } from '../lib/s3';
+import { scanReceiptImage } from '../lib/receipts/quickScan';
+import { DocumentRejectedError } from '../lib/receipts/preprocess';
+import { NotFinancialDocumentError } from '../lib/receipts/schema';
 
 const billItemSchema = z.object({
   name: z.string().min(1),
@@ -178,17 +180,19 @@ export async function scanReceipt(req: AuthRequest, res: Response): Promise<void
   }
 
   try {
-    const imageUrl = await getPresignedUrl(key);
-    const parsed = await parseReceiptImage(imageUrl);
+    const parsed = await scanReceiptImage(await getS3ObjectBuffer(key));
     res.json({ success: true, data: { ...parsed, receiptImageKey: key } });
   } catch (error) {
-    if (error instanceof NotAReceiptError) {
+    if (error instanceof NotFinancialDocumentError || error instanceof DocumentRejectedError) {
       // Best-effort: discard the uploaded image so the bucket doesn't accumulate non-receipts
-      deleteS3Object(key).catch((err) => console.error('Failed to delete rejected scan:', err));
-      res.status(400).json({ error: error.message, code: 'NOT_A_RECEIPT' });
+      deleteS3Object(key).catch((err) => console.error('Failed to delete rejected scan:', err instanceof Error ? err.name : 'error'));
+      const message =
+        error instanceof DocumentRejectedError ? error.message : 'The uploaded image does not appear to be a receipt.';
+      res.status(400).json({ error: message, code: 'NOT_A_RECEIPT' });
       return;
     }
-    console.error('Error scanning receipt:', error);
+    // Name and code only: messages from the extraction path can quote document contents.
+    console.error('Error scanning receipt:', error instanceof Error ? error.name : 'error', (error as { code?: string })?.code ?? '');
     res.status(500).json({ error: 'Failed to scan receipt. Please try again or enter manually.' });
   }
 }

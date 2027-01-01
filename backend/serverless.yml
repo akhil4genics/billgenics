@@ -49,7 +49,6 @@ provider:
     AUTH_SECRET: ${ssm:/billgenics/${sls:stage}/AUTH_SECRET, env:AUTH_SECRET}
     FRONTEND_URL: ${ssm:/billgenics/${sls:stage}/FRONTEND_URL, env:FRONTEND_URL}
     BACKEND_URL: ${ssm:/billgenics/${sls:stage}/BACKEND_URL, env:BACKEND_URL}
-    OPENAI_API_KEY: ${ssm:/billgenics/${sls:stage}/OPENAI_API_KEY, env:OPENAI_API_KEY}
     # Document processing (Amazon Nova Lite on Bedrock). Override per deploy with --param="name=value".
     DOCUMENTS_BUCKET_NAME: ${self:custom.documentsBucket}
     RECEIPT_QUEUE_URL:

@@ -1,8 +1,9 @@
 # Document processing engine (Australian receipts, invoices and bills)
 
 Asynchronous extraction, validation and analysis of Australian financial documents, using
-**Amazon Nova Lite on AWS Bedrock**. It sits beside the older synchronous OpenAI scan
-(`POST /api/bills/scan`), which is unchanged.
+**Amazon Nova Lite on AWS Bedrock**. The synchronous scan page
+(`POST /api/bills/scan`) uses the same model through `lib/receipts/quickScan.ts`: one call, mapped
+onto an editable form, with no document record, validation pass or usage tracking.
 
 Status legend used in this document: **Implemented** means the code exists and is covered by the
 automated tests. **Not implemented** means exactly that.
@@ -351,7 +352,7 @@ npx serverless deploy --stage staging     # or: npm run deploy:staging
 ```
 
 A new stage needs its own SSM parameters under `/billgenics/<stage>/` (`MONGODB_URI`, `AUTH_SECRET`,
-`S3_BUCKET_NAME`, `REGION`, `ZEPTOMAIL_TOKEN`, `FRONTEND_URL`, `BACKEND_URL`, `OPENAI_API_KEY`). Only `prod`
+`S3_BUCKET_NAME`, `REGION`, `ZEPTOMAIL_TOKEN`, `FRONTEND_URL`, `BACKEND_URL`). Only `prod`
 parameters exist today.
 
 Optional parameters: `--param alarmTopicArn=<sns arn>` (alarm notifications),

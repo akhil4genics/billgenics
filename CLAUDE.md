@@ -85,7 +85,7 @@ Each has its own `package.json`, `tsconfig.json`, and dependencies.
 - Serverless Framework v3 (`serverless.yml`)
 - MongoDB via Mongoose
 - AWS S3 (presigned URLs for receipt image storage)
-- OpenAI GPT-4.1 mini vision for receipt scanning/parsing
+- Amazon Nova Lite on Bedrock for receipt scanning/parsing (scan page and document engine)
 - Zoho ZeptoMail (HTTPS API) for transactional emails
 - Zod for input validation
 - bcryptjs for password hashing (12 rounds)
@@ -269,7 +269,7 @@ pause for two-step verification:
 │   │   │   ├── db.ts       # MongoDB connection
 │   │   │   ├── s3.ts       # S3 client + presigned URL generation (upload + download)
 │   │   │   ├── email.ts    # ZeptoMail sender + email templates
-│   │   │   └── openai.ts   # OpenAI GPT-4.1 mini receipt parsing
+│   │   │   └── receipts/   # Nova Lite extraction: quickScan.ts (scan page) + async document engine
 │   │   └── shared/
 │   │       └── types.ts    # Shared TypeScript types
 │   └── .env                # Backend env vars
@@ -310,7 +310,7 @@ pause for two-step verification:
 ### Bills (protected — JWT required)
 - `GET /api/bills` — List user's bills (filter by month, year, category; paginated; `?q=` for full-text search)
 - `POST /api/bills` — Create bill (supports tags, warranty, attachments)
-- `POST /api/bills/scan` — Scan receipt image via OpenAI, returns parsed data (only used from scan page)
+- `POST /api/bills/scan` — Scan receipt image via Nova Lite (Bedrock), returns parsed data (only used from scan page)
 - `GET /api/bills/stats` — Monthly summary (total spent, bill count, category breakdown)
 - `GET /api/bills/:billId` — Get bill details (includes presigned URLs for receipt image + attachments)
 - `PUT /api/bills/:billId` — Update bill (tags, warranty, etc.)
@@ -351,8 +351,8 @@ pause for two-step verification:
 
 1. User uploads/captures receipt image on `/bills/scan` page (scanning ONLY happens here)
 2. Frontend sends base64 image to `POST /api/bills/scan`
-3. Backend sends image to OpenAI GPT-4.1 mini vision API
-4. OpenAI returns structured data: store name, ABN, items, totals, date, category
+3. Backend sends image to Nova Lite on Bedrock (`lib/receipts/quickScan.ts`)
+4. The model returns structured data: store name, ABN, items, totals, date, category
 5. Frontend displays parsed data for user to review/edit
 6. User confirms → `POST /api/bills` saves to database → receipt image uploaded to S3
 
@@ -448,7 +448,7 @@ due date** so monthly stats reflect the spend without any manual entry.
 ## Document Processing Engine (Nova Lite on Bedrock)
 
 Asynchronous extraction + deterministic Australian validation for receipts, invoices and bills.
-Full guide: `docs/receipt-processing.md`. The legacy synchronous OpenAI scan (`/api/bills/scan`) is unchanged.
+Full guide: `docs/receipt-processing.md`. The synchronous scan (`/api/bills/scan`) uses the same model through `lib/receipts/quickScan.ts`: one call, no document record.
 
 - **Flow**: `POST /api/receipts/upload-url` → browser PUTs to the private documents bucket → S3 event →
   SQS → `src/worker.ts` → preprocess → Bedrock Converse (Nova Lite, forced tool call as a JSON sink) →
@@ -506,7 +506,6 @@ grocery, electronics, telephone, dining, transport, health, utilities, entertain
 - `S3_BUCKET_NAME`, `ACCESS_KEY_AWS`, `SECRET_KEY_AWS`, `REGION` — AWS S3
 - `FRONTEND_URL` — For email links and CORS origin
 - `BACKEND_URL` — For verification email links
-- `OPENAI_API_KEY` — OpenAI API key for receipt scanning
 - `ZEPTOMAIL_TOKEN` — Zoho ZeptoMail Mail Agent send-mail token. All mail goes through ZeptoMail's
   HTTPS API (`api.zeptomail.com.au`, override with `ZEPTOMAIL_API_HOST`); ZeptoMail's SMTP endpoint is
   not used
