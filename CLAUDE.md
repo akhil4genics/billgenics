@@ -494,6 +494,11 @@ grocery, electronics, telephone, dining, transport, health, utilities, entertain
 - `NEXTAUTH_URL` — Frontend URL (e.g., `http://localhost:3000`)
 - `BACKEND_URL` — Backend URL for server-side calls (e.g., `http://localhost:3001`)
 - `NEXT_PUBLIC_API_URL` — Backend URL for client-side calls (e.g., `http://localhost:3001`)
+- `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` — Google OAuth client for "Continue with Google". Must also be
+  set in the Amplify console and are inlined at build time via `next.config.ts` `env`. Redirect URI:
+  `<site origin>/api/auth/callback/google`. NextAuth's `signIn` callback posts a 60-second signed
+  assertion to `POST /api/auth/oauth`, which creates or links the account by Google-verified email.
+  Google sign-ins skip BillGenics' own two-step check
 
 ### Backend (`.env`)
 - `AUTH_SECRET` — JWT verification secret (must match frontend `NEXTAUTH_SECRET`)
@@ -503,6 +508,10 @@ grocery, electronics, telephone, dining, transport, health, utilities, entertain
 - `FRONTEND_URL` — For email links and CORS origin
 - `BACKEND_URL` — For verification email links
 - `OPENAI_API_KEY` — OpenAI API key for receipt scanning
+- `SMTP_HOST`, `SMTP_PORT`, `EMAIL_FROM` — optional. Set all three to send through Zoho ZeptoMail
+  (`smtp.zeptomail.com.au`, 587, `SMTP_USER=emailapikey`, `SMTP_PASSWORD` = the Mail Agent's send-mail
+  token, `EMAIL_FROM` = an address on a domain verified in ZeptoMail). Without `SMTP_HOST` mail goes
+  through Gmail SMTP as before
 
 ## Development
 

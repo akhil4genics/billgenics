@@ -7,6 +7,7 @@ import { useSession } from 'next-auth/react';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { AuthAlert, FormField, PasswordField, SubmitButton } from '@/components/auth/fields';
 import { MfaStep } from '@/components/auth/MfaStep';
+import { GoogleButton } from '@/components/auth/GoogleButton';
 import { passwordSignIn, type MfaChallenge } from './actions';
 
 const DEFAULT_REDIRECT = '/account';
@@ -34,6 +35,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   account_removed: 'This account no longer exists. You have been signed out.',
   account_disabled: 'This account has been deactivated. Please contact support.',
   email_unverified: 'Please verify your email address before signing in.',
+  google_unverified_email: 'Your Google account’s email address is not verified. Please verify it with Google and try again.',
+  google_failed: 'Google sign-in could not be completed. Please try again or use your email and password.',
+  AccessDenied: 'Google sign-in was cancelled or not allowed for this account.',
+  OAuthCallbackError: 'Google sign-in could not be completed. Please try again or use your email and password.',
+  Configuration: 'Google sign-in is not available right now. Please use your email and password.',
 };
 
 function initialMessages(params: URLSearchParams): { error: string; success: string } {
@@ -182,6 +188,8 @@ function SignInForm() {
               Sign in
             </SubmitButton>
           </form>
+
+          <GoogleButton redirectTo={redirectTo} dividerLabel="or" />
 
           <p className="mt-7 text-center text-sm text-muted">
             New to BillGenics?{' '}

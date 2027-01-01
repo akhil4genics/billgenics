@@ -11,13 +11,32 @@ import {
   wrap,
 } from './emailLayout';
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASSWORD,
-  },
-});
+// SMTP_HOST set → that server (Zoho ZeptoMail: smtp.zeptomail.com.au, user "emailapikey",
+// password = the Mail Agent's send-mail token). Unset → Gmail with an app password, as before.
+const smtpAuth = {
+  user: process.env.SMTP_USER,
+  pass: process.env.SMTP_PASSWORD,
+};
+const smtpHost = process.env.SMTP_HOST?.trim();
+const smtpPort = Number(process.env.SMTP_PORT) || 587;
+
+const transporter = smtpHost
+  ? nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      // 465 is TLS from the first byte; 587 starts plain and must upgrade.
+      secure: smtpPort === 465,
+      requireTLS: smtpPort !== 465,
+      auth: smtpAuth,
+    })
+  : nodemailer.createTransport({ service: 'gmail', auth: smtpAuth });
+
+/**
+ * ZeptoMail's SMTP user is the literal "emailapikey", not a mailbox, so the sender must be given
+ * explicitly in EMAIL_FROM (an address on a domain verified in ZeptoMail).
+ */
+const getFromAddress = () =>
+  process.env.EMAIL_FROM?.trim() || `"${process.env.SMTP_FROM_NAME || 'BillGenics'}" <${process.env.SMTP_USER}>`;
 
 interface EmailOptions {
   to: string;
@@ -28,7 +47,7 @@ interface EmailOptions {
 export async function sendEmail({ to, subject, html }: EmailOptions) {
   try {
     const info = await transporter.sendMail({
-      from: `"${process.env.SMTP_FROM_NAME || 'BillGenics'}" <${process.env.SMTP_USER}>`,
+      from: getFromAddress(),
       to,
       subject,
       html,

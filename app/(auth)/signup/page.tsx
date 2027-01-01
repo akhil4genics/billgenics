@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { MailCheck, ShieldCheck } from 'lucide-react';
 import { apiUrl } from '@/lib/api';
 import { AuthLayout } from '@/components/auth/AuthLayout';
+import { GoogleButton } from '@/components/auth/GoogleButton';
 import {
   AuthAlert,
   FormField,
@@ -261,6 +262,8 @@ export default function SignUpPage() {
           Create account
         </SubmitButton>
       </form>
+
+      <GoogleButton dividerLabel="or sign up with" />
 
       <p className="mt-5 text-center text-xs leading-relaxed text-muted">
         By signing up, you agree to our{' '}

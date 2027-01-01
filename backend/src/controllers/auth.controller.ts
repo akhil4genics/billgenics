@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import User, { ELoginActivityStatus, MFA_SECRET_SELECT } from '../models/User';
 import { sendEmail, generateVerificationEmail, generatePasswordResetEmail } from '../lib/email';
@@ -30,6 +31,7 @@ import {
   type LoadChallengeError,
 } from '../services/mfa.service';
 import { plainText } from '../lib/textInput';
+import { unsafeTextReason } from '../shared/safeText';
 
 const ACCOUNT_DISABLED = {
   code: 'account_disabled',
@@ -280,6 +282,119 @@ export async function ticketLogin(req: Request, res: Response): Promise<void> {
     res.json(publicUser(user));
   } catch (error) {
     console.error('Ticket login error:', error);
+    res.status(500).json({ error: 'An error occurred. Please try again.' });
+  }
+}
+
+const oauthBodySchema = z.object({ assertion: z.string().min(10).max(4096) });
+
+const oauthAssertionSchema = z.object({
+  // Distinguishes this assertion from the long-lived access tokens signed with the same shared
+  // secret (those carry { id, email } and no purpose claim).
+  purpose: z.literal('google-oauth'),
+  email: z.string().email(),
+  firstName: z.string().max(300).nullish(),
+  lastName: z.string().max(300).nullish(),
+  name: z.string().max(300).nullish(),
+});
+
+async function generateUniqueUsername(emailLower: string): Promise<string> {
+  const prefix = emailLower.split('@')[0].replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'user';
+  for (let i = 0; i < 5; i++) {
+    const candidate = `${prefix}_${crypto.randomBytes(3).toString('hex')}`.slice(0, 30);
+    if (!(await User.exists({ username: candidate }))) return candidate;
+  }
+  return `user_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+async function createGoogleUser(
+  emailLower: string,
+  profile: { firstName?: string | null; lastName?: string | null; name?: string | null }
+) {
+  // A Google display name is whatever its owner typed, and it later appears in invite emails. One
+  // carrying a link or markup is dropped rather than failing the sign-in.
+  const clean = (value?: string | null) => (value && !unsafeTextReason(value.trim()) ? value.trim() : '');
+  const fullName = clean(profile.name);
+  const nameParts = fullName.split(/\s+/).filter(Boolean);
+  const firstName = (clean(profile.firstName) || nameParts[0] || 'New').slice(0, 50);
+  const lastName = (clean(profile.lastName) || nameParts.slice(1).join(' ') || 'User').slice(0, 50);
+  // Google accounts have no usable password; an unguessable hash satisfies the required field
+  // without enabling password sign-in. "Forgot password" sets a real one.
+  const password = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
+  const doc = {
+    firstName,
+    lastName,
+    email: emailLower,
+    password,
+    name: (fullName || `${firstName} ${lastName}`).slice(0, 120),
+    // Google has verified the address, which is all email verification proves.
+    activated: true,
+    userVerified: true,
+  };
+  try {
+    return await User.create({ ...doc, username: await generateUniqueUsername(emailLower) });
+  } catch {
+    // Duplicate key: a concurrent first sign-in already created this email, or the generated
+    // username collided. Refetch, then retry once with a random username.
+    const existing = await User.findOne({ email: emailLower });
+    if (existing) return existing;
+    return User.create({ ...doc, username: `user_${crypto.randomBytes(6).toString('hex')}` });
+  }
+}
+
+// POST /api/auth/oauth  { assertion }
+// Server-to-server call from the frontend's NextAuth signIn callback after Google has
+// authenticated the user. The assertion is a 60-second JWT signed with the shared AUTH_SECRET, so
+// only the frontend server can mint it. Google sign-ins skip BillGenics' own two-step check:
+// Google runs its own.
+export async function oauthLogin(req: Request, res: Response): Promise<void> {
+  try {
+    const body = oauthBodySchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: 'Assertion is required' });
+      return;
+    }
+
+    let payload: unknown;
+    try {
+      payload = jwt.verify(body.data.assertion, process.env.AUTH_SECRET as string, { algorithms: ['HS256'] });
+    } catch {
+      res.status(401).json({ error: 'Invalid or expired assertion' });
+      return;
+    }
+    const parsed = oauthAssertionSchema.safeParse(payload);
+    if (!parsed.success) {
+      res.status(401).json({ error: 'Invalid or expired assertion' });
+      return;
+    }
+
+    const emailLower = parsed.data.email.toLowerCase();
+    const ctx = extractRequestContext(req);
+    let user = await User.findOne({ email: emailLower });
+    if (!user) user = await createGoogleUser(emailLower, parsed.data);
+
+    if (user.disabled) {
+      await recordActivity(user._id.toString(), ELoginActivityStatus.FAILURE, ctx);
+      res.status(403).json(ACCOUNT_DISABLED);
+      return;
+    }
+
+    // Google has verified this email, so a pending sign-up verification (or an invited account
+    // that was never completed) is settled here.
+    if (!user.activated || !user.userVerified) {
+      user.activated = true;
+      user.userVerified = true;
+      user.loginSession.registrationCode = null;
+      user.loginSession.registrationCodeExpiresAt = null;
+    }
+    user.loginSession.loggedInAt = new Date();
+    user.loginSession.loginSessionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await user.save();
+    await recordActivity(user._id.toString(), ELoginActivityStatus.SUCCESS, ctx);
+
+    res.json(publicUser(user));
+  } catch (error) {
+    console.error('OAuth login error:', (error as Error).name);
     res.status(500).json({ error: 'An error occurred. Please try again.' });
   }
 }
