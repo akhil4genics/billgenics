@@ -46,7 +46,9 @@ provider:
     SMTP_USER: ${ssm:/billgenics/${sls:stage}/SMTP_USER, env:SMTP_USER}
     SMTP_PASSWORD: ${ssm:/billgenics/${sls:stage}/SMTP_PASSWORD, env:SMTP_PASSWORD}
     SMTP_FROM_NAME: ${ssm:/billgenics/${sls:stage}/SMTP_FROM_NAME, env:SMTP_FROM_NAME}
-    # Optional: set all three to send through Zoho ZeptoMail; leave unset to keep Gmail SMTP.
+    # Optional. ZEPTOMAIL_TOKEN (+ EMAIL_FROM) sends through Zoho ZeptoMail's API; SMTP_HOST picks
+    # another SMTP server; with neither set mail keeps going through Gmail SMTP.
+    ZEPTOMAIL_TOKEN: ${ssm:/billgenics/${sls:stage}/ZEPTOMAIL_TOKEN, env:ZEPTOMAIL_TOKEN, ''}
     SMTP_HOST: ${ssm:/billgenics/${sls:stage}/SMTP_HOST, env:SMTP_HOST, ''}
     SMTP_PORT: ${ssm:/billgenics/${sls:stage}/SMTP_PORT, env:SMTP_PORT, '587'}
     EMAIL_FROM: ${ssm:/billgenics/${sls:stage}/EMAIL_FROM, env:EMAIL_FROM, ''}

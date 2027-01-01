@@ -508,10 +508,12 @@ grocery, electronics, telephone, dining, transport, health, utilities, entertain
 - `FRONTEND_URL` — For email links and CORS origin
 - `BACKEND_URL` — For verification email links
 - `OPENAI_API_KEY` — OpenAI API key for receipt scanning
-- `SMTP_HOST`, `SMTP_PORT`, `EMAIL_FROM` — optional. Set all three to send through Zoho ZeptoMail
-  (`smtp.zeptomail.com.au`, 587, `SMTP_USER=emailapikey`, `SMTP_PASSWORD` = the Mail Agent's send-mail
-  token, `EMAIL_FROM` = an address on a domain verified in ZeptoMail). Without `SMTP_HOST` mail goes
-  through Gmail SMTP as before
+- `ZEPTOMAIL_TOKEN`, `EMAIL_FROM` — optional. With the token set, mail goes through Zoho ZeptoMail's
+  HTTPS API (`api.zeptomail.com.au`, override with `ZEPTOMAIL_API_HOST`); `EMAIL_FROM` must be an
+  address on a domain verified in that Mail Agent (`BillGenics <noreply@billgenics.com>`). The same
+  token is rejected by ZeptoMail's SMTP endpoint, hence the API
+- `SMTP_HOST`, `SMTP_PORT` — optional: any other SMTP server. With neither this nor the token set,
+  mail goes through Gmail SMTP as before
 
 ## Development
 

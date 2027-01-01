@@ -11,8 +11,14 @@ import {
   wrap,
 } from './emailLayout';
 
-// SMTP_HOST set → that server (Zoho ZeptoMail: smtp.zeptomail.com.au, user "emailapikey",
-// password = the Mail Agent's send-mail token). Unset → Gmail with an app password, as before.
+// Three transports, first match wins:
+//   ZEPTOMAIL_TOKEN set → Zoho ZeptoMail's HTTPS API (a Mail Agent's send-mail token)
+//   SMTP_HOST set       → that SMTP server
+//   neither             → Gmail SMTP with an app password, as before
+// ZeptoMail needs EMAIL_FROM: an address on a domain verified in the Mail Agent.
+const zeptoToken = process.env.ZEPTOMAIL_TOKEN?.trim();
+const zeptoApiHost = process.env.ZEPTOMAIL_API_HOST?.trim() || 'api.zeptomail.com.au';
+
 const smtpAuth = {
   user: process.env.SMTP_USER,
   pass: process.env.SMTP_PASSWORD,
@@ -31,12 +37,15 @@ const transporter = smtpHost
     })
   : nodemailer.createTransport({ service: 'gmail', auth: smtpAuth });
 
-/**
- * ZeptoMail's SMTP user is the literal "emailapikey", not a mailbox, so the sender must be given
- * explicitly in EMAIL_FROM (an address on a domain verified in ZeptoMail).
- */
 const getFromAddress = () =>
   process.env.EMAIL_FROM?.trim() || `"${process.env.SMTP_FROM_NAME || 'BillGenics'}" <${process.env.SMTP_USER}>`;
+
+/** `"Name" <a@b.c>`, `Name <a@b.c>` or a bare address → the two parts ZeptoMail's API wants. */
+export function parseFromAddress(from: string): { address: string; name?: string } {
+  const match = from.match(/^\s*"?([^"<]*?)"?\s*<([^<>\s]+)>\s*$/);
+  if (!match) return { address: from.trim() };
+  return match[1] ? { address: match[2], name: match[1] } : { address: match[2] };
+}
 
 interface EmailOptions {
   to: string;
@@ -44,19 +53,44 @@ interface EmailOptions {
   html: string;
 }
 
-export async function sendEmail({ to, subject, html }: EmailOptions) {
-  try {
-    const info = await transporter.sendMail({
-      from: getFromAddress(),
-      to,
+async function sendViaZeptoMail({ to, subject, html }: EmailOptions): Promise<string> {
+  const response = await fetch(`https://${zeptoApiHost}/v1.1/email`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Zoho-enczapikey ${zeptoToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      from: parseFromAddress(getFromAddress()),
+      to: [{ email_address: { address: to } }],
       subject,
-      html,
-    });
+      htmlbody: html,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = (await response.json().catch(() => null)) as {
+    request_id?: string;
+    error?: { code?: string; details?: { code?: string }[] };
+  } | null;
+  if (!response.ok) {
+    // Codes only: the error body can quote the recipient.
+    const codes = [payload?.error?.code, ...(payload?.error?.details ?? []).map((d) => d.code)].filter(Boolean);
+    throw new Error(`ZeptoMail ${response.status} ${codes.join(' ')}`.trim());
+  }
+  return payload?.request_id ?? 'zeptomail';
+}
 
-    console.log('Email sent: %s', info.messageId);
-    return { success: true, messageId: info.messageId };
+export async function sendEmail(options: EmailOptions) {
+  try {
+    const messageId = zeptoToken
+      ? await sendViaZeptoMail(options)
+      : (await transporter.sendMail({ from: getFromAddress(), ...options })).messageId;
+
+    console.log('Email sent: %s', messageId);
+    return { success: true, messageId };
   } catch (error) {
-    console.error('Error sending email:', error);
+    console.error('Error sending email:', error instanceof Error ? error.message : 'unknown error');
     return { success: false, error };
   }
 }
