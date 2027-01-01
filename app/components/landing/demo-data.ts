@@ -26,7 +26,7 @@ const receiptItems = [
 ];
 
 export const RECEIPT = {
-  store: 'Woolworths',
+  store: 'Corner Pantry',
   category: 'Groceries',
   date: '11 Mar 2025',
   time: '10:24',

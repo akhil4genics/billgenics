@@ -7,7 +7,7 @@ import { BellRing, Repeat, ScanLine, Users, type LucideIcon } from 'lucide-react
 type FloatCard = { icon: LucideIcon; title: string; sub: string; className: string; delay: number };
 
 const CARDS: FloatCard[] = [
-  { icon: ScanLine, title: 'AI Receipt Scan', sub: 'Woolworths · $84.20', className: '-left-4 top-6 sm:-left-8', delay: 0.3 },
+  { icon: ScanLine, title: 'AI Receipt Scan', sub: 'Corner Pantry · $84.20', className: '-left-4 top-6 sm:-left-8', delay: 0.3 },
   { icon: BellRing, title: 'Bill Reminder', sub: 'Origin Energy · in 2 days', className: '-right-3 top-1/3 sm:-right-8', delay: 0.45 },
   { icon: Repeat, title: 'Recurring Bill', sub: 'Rent · every month', className: 'left-0 bottom-24 sm:-left-6', delay: 0.6 },
   { icon: Users, title: 'Expense Split', sub: 'Byron trip · 4 friends', className: '-right-2 bottom-12 sm:-right-6', delay: 0.75 },
